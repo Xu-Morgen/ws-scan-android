@@ -16,6 +16,12 @@ final class AppReleaseCheck {
    try{AppRelease.parse(bad);throw new AssertionError(bad);}catch(IOException ok){}
   }
   check(AppRelease.due(100,0)&&AppRelease.due(1,2)&&AppRelease.due(86400001,1)&&!AppRelease.due(86400000,1));
+  String hash="a".repeat(64),name="ws-scan-community-1.5.3.apk";
+  check(AppRelease.apk("1.5.3").equals(name));
+  check(AppRelease.digest(hash+"  "+name+"\n","1.5.3").equals(hash));
+  for(String bad:new String[]{hash,hash+" x.apk",hash+"1  "+name,hash+"  "+name+" extra",hash+"  ../"+name}){
+   try{AppRelease.digest(bad,"1.5.3");throw new AssertionError(bad);}catch(IOException ok){}
+  }
   System.out.println("Offline tests passed");
   if(args.length==1&&args[0].equals("--live"))System.out.println(AppRelease.page(AppRelease.latest(10)));
  }

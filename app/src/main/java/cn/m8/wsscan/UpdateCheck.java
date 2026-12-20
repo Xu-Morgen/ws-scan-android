@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 
-/** Foreground-triggered metadata check. No notification permission, installer or background service. */
+/** Foreground-triggered metadata check. APK fetching is separately opt-in. */
 final class UpdateCheck {
  private static final String[] TYPES={"基础卡文","识别特征","离线卡图"};
  private static final String[] SUFFIX={".zip","-index.zip","-images.zip"};
@@ -20,7 +20,9 @@ final class UpdateCheck {
  private final String local;
  final TextView banner;
  private AlertDialog dialog;
- private TextView state,open;
+ private TextView state,open,install;
+ private CheckBox wifiApk;
+ private final ApkUpdate apk;
  private final TextView[] actions=new TextView[3];
  private volatile int generation;
  private boolean running;
@@ -31,6 +33,7 @@ final class UpdateCheck {
   catch(android.content.pm.PackageManager.NameNotFoundException e){throw new IllegalStateException(e);}
   banner=a.btn("",MainActivity.MINT,MainActivity.BG,this::show);
   banner.setVisibility(View.GONE);
+  apk=new ApkUpdate(a,prefs,local,this::render);
  }
  private String repo(){return a.getPreferences(0).getString(GitHubRelease.PREF,GitHubRelease.DEFAULT_REPO);}
  private boolean auto(){return prefs.getBoolean("auto",true);}
@@ -39,11 +42,14 @@ final class UpdateCheck {
  void resume(){
   render();
   if(auto()&&AppRelease.due(System.currentTimeMillis(),prefs.getLong("attempt",0)))check();
+  else apk.sync(false);
  }
- void close(){generation++;worker.shutdownNow();}
+ void pause(){apk.pause();}
+ void close(){generation++;apk.close();worker.shutdownNow();}
  void settingsChanged(){
   generation++;running=false;
   if(!repo().equals(prefs.getString("source","")))clearResources();
+  apk.sync(false);
   render();
  }
  private void clearResources(){
@@ -81,7 +87,7 @@ final class UpdateCheck {
     if(token!=generation||a.isDestroyed())return;
     SharedPreferences.Editor edit=prefs.edit().putBoolean("appError",version==null);
     if(version!=null)edit.putString("latest",version);
-    edit.apply();render();
+    edit.apply();apk.sync(true);render();
    });
    if(token!=generation||a.api.offline)return;
    Result result=null;
@@ -152,7 +158,7 @@ final class UpdateCheck {
  private void render(){
   boolean newer=AppRelease.newer(latest(),local),offline=a.api.offline;
   int n=0;for(int i=0;i<3;i++)n+=changes(i).size();
-  String title=newer?"发现新版 v"+latest():"";
+  String title=newer?(apk.ready()?"新版已下载 · 查看安装 v":"发现新版 v")+latest():"";
   if(n>0)title+=(newer?" · ":"")+n+" 份资源有差异";
   banner.setText(title+"  ›");
   banner.setVisibility(!offline&&!title.isEmpty()?View.VISIBLE:View.GONE);
@@ -165,7 +171,10 @@ final class UpdateCheck {
   long time=prefs.getLong("attempt",0);
   String status=offline?"仅离线使用中 · 请在「连接」中关闭":running?"正在检查更新…":
    time==0?"尚未检查":"上次尝试 · "+java.text.DateFormat.getDateTimeInstance(3,2).format(new Date(time));
+  if(newer&&!offline&&!apk.message().isEmpty())app+="\n"+apk.message();
   state.setText("社区版 v"+local+(app.isEmpty()?"":" · "+app)+"\n资源 · "+summary+"\n"+status);
+  wifiApk.setEnabled(!offline&&auto());
+  install.setVisibility(newer&&!offline&&apk.ready()?View.VISIBLE:View.GONE);
   open.setVisibility(newer&&!offline?View.VISIBLE:View.GONE);
   for(int i=0;i<3;i++){
    int count=changes(i).size();
@@ -181,8 +190,16 @@ final class UpdateCheck {
   CheckBox enabled=new CheckBox(a);enabled.setText("自动检查更新");enabled.setChecked(auto());box.addView(enabled);
   enabled.setOnCheckedChangeListener((v,on)->{
    prefs.edit().putBoolean("auto",on).apply();
-   if(on)resume();else render();
+   if(on)resume();else{apk.pause();render();}
   });
+  wifiApk=new CheckBox(a);wifiApk.setText("Wi-Fi 下自动下载新版 APK");wifiApk.setChecked(apk.enabled());box.addView(wifiApk);
+  wifiApk.setOnCheckedChangeListener((v,on)->{
+   prefs.edit().putBoolean("wifiApk",on).apply();
+   apk.sync(true);
+   if(on&&(latest().isEmpty()||prefs.getBoolean("appError",false)))check();
+  });
+  install=a.btn("打开系统安装器",MainActivity.TEAL,MainActivity.WHITE,apk::install);
+  box.addView(install,-1,-2);
   open=a.btn("前往 GitHub 下载新版",MainActivity.TEAL,MainActivity.WHITE,()->{
    if(!a.api.offline&&AppRelease.newer(latest(),local))try{
     a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(AppRelease.page(latest()))));
@@ -198,12 +215,12 @@ final class UpdateCheck {
    });
    box.addView(actions[i],-1,-2);
   }
-  TextView hint=a.txt("进入应用时每 24 小时最多自动检查一次。只读取 GitHub 正式版信息和资源清单，不自动下载或安装。\n\n只比较已装卡文、系列特征和有下载记录的卡图。ZIP 卡图请到「离线卡图包」核验。差异不一定代表仓库更新，请确认后再覆盖。",13,MainActivity.GRAY,false);
+  TextView hint=a.txt("进入应用时每 24 小时最多自动检查一次。开启自动下载后，仅在应用前台、非计费 Wi-Fi 下下载新版 APK。安装需手动确认，系统可能要求允许此来源。不会自动下载资源。\n\n只比较已装卡文、系列特征和有下载记录的卡图。ZIP 卡图请到「离线卡图包」核验。差异不一定代表仓库更新，请确认后再覆盖。",13,MainActivity.GRAY,false);
   hint.setPadding(0,a.dp(10),0,0);box.addView(hint);
   dialog=new AlertDialog.Builder(a).setTitle("检查更新").setView(scroll)
    .setPositiveButton("立即检查",null).setNegativeButton("关闭",null).show();
   dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->check());
-  dialog.setOnDismissListener(d->{if(dialog==d){dialog=null;state=null;open=null;Arrays.fill(actions,null);}});
+  dialog.setOnDismissListener(d->{if(dialog==d){dialog=null;state=null;open=null;install=null;wifiApk=null;Arrays.fill(actions,null);}});
   render();
  }
 }

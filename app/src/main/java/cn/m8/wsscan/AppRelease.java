@@ -5,9 +5,10 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.regex.Pattern;
 
-/** Read only the stable release redirect. Never fetch an APK or follow an arbitrary Location. */
+/** Stable app tags and exact versioned assets, independent of the resource repository. */
 final class AppRelease {
- private static final String ROOT="https://github.com/Xu-Morgen/ws-scan-android/releases/",TAG=ROOT+"tag/v";
+ static final String REPO="Xu-Morgen/ws-scan-android";
+ private static final String ROOT="https://github.com/"+REPO+"/releases/",TAG=ROOT+"tag/v";
  private static final Pattern VERSION=Pattern.compile("(?:0|[1-9][0-9]{0,8})(?:[.](?:0|[1-9][0-9]{0,8})){2}");
  static String latest(int timeoutSeconds)throws IOException{
   int ms=Math.max(3,Math.min(timeoutSeconds,15))*1000;
@@ -30,6 +31,16 @@ final class AppRelease {
  static String page(String version){
   if(version==null||!VERSION.matcher(version).matches())throw new IllegalArgumentException("应用版本号无效");
   return TAG+version;
+ }
+ static String apk(String version){
+  page(version);
+  return "ws-scan-community-"+version+".apk";
+ }
+ static String digest(String line,String version)throws IOException{
+  String[] parts=line.trim().split("\\s+");
+  if(parts.length!=2||!parts[0].matches("[0-9a-fA-F]{64}")||!apk(version).equals(parts[1]))
+   throw new IOException("安装包校验文件无效");
+  return parts[0];
  }
  static boolean newer(String remote,String local){
   if(remote==null||local==null||!VERSION.matcher(remote).matches()||!VERSION.matcher(local).matches())return false;

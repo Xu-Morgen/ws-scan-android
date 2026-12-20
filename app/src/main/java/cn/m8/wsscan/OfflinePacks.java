@@ -270,7 +270,7 @@ final class OfflinePacks {
    }finally{if(c!=null)c.disconnect();if(temp!=null)temp.delete();}
  }
  private static String hex(byte[] raw){StringBuilder sb=new StringBuilder();for(byte b:raw)sb.append(Integer.toHexString(256+(b&255)).substring(1));return sb.toString();}
- private static String digest(InputStream stream)throws Exception{
+ static String digest(InputStream stream)throws Exception{
   MessageDigest md=MessageDigest.getInstance("SHA-256");
   try(InputStream in=new DigestInputStream(stream,md)){byte[] b=new byte[65536];while(in.read(b)!=-1){}}
   return hex(md.digest());

@@ -48,11 +48,15 @@ final class GitHubRelease {
   }
   throw new IOException("已拒绝非 GitHub Release 下载地址");
  }
+ interface Connection { HttpURLConnection connect(URL url)throws IOException; }
  private HttpURLConnection open(String tail)throws IOException{
+  return open(tail,url->(HttpURLConnection)url.openConnection());
+ }
+ HttpURLConnection open(String tail,Connection connection)throws IOException{
   URI uri=URI.create("https://github.com/"+repo+"/releases/"+tail);
   for(int hop=0;hop<=5;hop++){
    validate(uri);
-   HttpURLConnection c=(HttpURLConnection)uri.toURL().openConnection();
+   HttpURLConnection c=connection.connect(uri.toURL());
    boolean keep=false;
    try{
     c.setInstanceFollowRedirects(false);c.setUseCaches(false);

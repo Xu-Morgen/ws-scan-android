@@ -262,7 +262,7 @@ public class MainActivity extends ComponentActivity {
   else{epoch++;locked=false;last="";repeat=0;welcome();overlay.clear();hold.setText("锁定结果");status.setText("正在识别…");}
  }
  @Override protected void onResume(){super.onResume();onScreen=true;updates.resume();}
- @Override protected void onPause(){onScreen=false;super.onPause();}
+ @Override protected void onPause(){onScreen=false;updates.pause();super.onPause();}
  @Override protected void onDestroy(){updates.close();epoch++;onScreen=false;room.dispose();if(provider!=null)provider.unbindAll();diagnostics.shutdownNow();net.shutdownNow();vision.execute(this::closeGlobal);vision.shutdown();super.onDestroy();}
  void frame(ImageProxy image){
   try{
