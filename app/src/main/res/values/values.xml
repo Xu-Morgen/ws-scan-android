@@ -1,0 +1,7 @@
+<resources>
+<string name="app_name">WS 识卡 · 社区版</string>
+<style name="ThemeScan" parent="android:style/Theme.Material.Light.NoActionBar">
+<item name="android:fontFamily">sans</item><item name="android:colorAccent">#087764</item>
+<item name="android:windowBackground">#0D2928</item><item name="android:statusBarColor">#0D2928</item>
+<item name="android:navigationBarColor">#0D2928</item><item name="android:windowLightStatusBar">false</item>
+</style></resources>
