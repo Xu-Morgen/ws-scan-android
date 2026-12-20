@@ -7,7 +7,7 @@ Android 8.0+ 的离线卡牌查询、视觉识别与对局卡组工具。非官�
 ## 第一次使用
 
 1. 在 Android 8.0 及以上的设备上安装 Release 中的 APK。无需注册、登录或自建服务。
-2. 在「资源 → 基础卡文包」中按系列代号搜索，点一行下载安装。公开 WS 系列为**卡号索引**，适合核对卡号、收藏与组卡，不含官方卡图、卡名、卡牌效果或对应识别库。不要把卡号数量当作可识别数量。
+2. 在「资源 → 基础卡文包」中按系列代号搜索，点一行下载安装。[data-v2](https://github.com/Xu-Morgen/ws-scan-resources/releases/tag/data-v2) 已提供卡文、部分译文、图像和识别特征，也可[下载一体包](https://github.com/Xu-Morgen/ws-scan-resources/releases/download/data-v2/ws-full-v2.zip)后导入。v1.5.0 界面中的“只含卡号”提示针对旧库。大库实拍首选命中偏低，常用扫码建议先按系列安装识别分片；覆盖数量和测试限制见资源页。
 3. 体验完整流程：分别安装 DEMO 的基础、识别和卡图包，用相册识别[示例图](https://github.com/Xu-Morgen/ws-scan-resources/releases/latest/download/demo.webp)。相机权限仅用于拍照识别。
 4. 对局时打开「卡组」，点图看已收录的详情。可以分享 WSD1 卡组码，接收方还需安装相应资源。卡组码未加密，不含卡图、照片或服务凭据。
 
