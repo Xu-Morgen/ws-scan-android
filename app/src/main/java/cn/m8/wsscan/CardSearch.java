@@ -84,51 +84,35 @@ final class CardSearch {
  private void choose(){
   JSONArray catalog=a.catalog;
   if(catalog.length()==0){a.say("请先到「资源」安装基础卡文包");return;}
-  ArrayList<JSONObject> available=new ArrayList<>();
-  int count=0;
+  SeriesPicker picker=new SeriesPicker(a,"全系列 · 离线查卡",false,null,null,null);
   for(int i=0;i<catalog.length();i++){
-   JSONObject item=catalog.optJSONObject(i);
-   if(item==null||item.optInt("count")<=0)continue;
-   count+=item.optInt("count");available.add(item);
+   JSONObject s=catalog.optJSONObject(i);if(s==null||s.optInt("count")<=0)continue;
+   int sid=s.optInt("id");
+   picker.local(sid,"系列 "+sid,"series-"+sid+".json",s.optInt("count")+" 张卡",()->selectShelf(sid));
   }
-  LinearLayout box=a.row(true);box.setPadding(a.dp(16),0,a.dp(16),0);
-  TextView note=a.txt(available.size()+" 个系列 · "+count+" 张卡\n切换查卡范围，不改变相机识别库。",13,MainActivity.GRAY,false);
-  box.addView(note,-1,-2);
-  EditText input=new EditText(a);input.setSingleLine();input.setHint("系列代码或中日文名称");box.addView(input,-1,-2);
-  ListView choices=new ListView(a);box.addView(choices,-1,a.dp(350));
-  AlertDialog picker=new AlertDialog.Builder(a).setTitle("全系列 · 离线查卡").setView(box).setNegativeButton("返回",null).create();
-  List<Integer> ids=new ArrayList<>();
-  Runnable filter=()->{
-   String q=lower(input.getText().toString().trim());ids.clear();List<String> labels=new ArrayList<>();
-   for(JSONObject s:available){
-    int sid=s.optInt("id");String cn=Library.text(s,"zh");
-    if(cn.isEmpty()&&sid==Library.CPK&&"CPK".equals(Library.text(s,"code")))cn="超辉夜姬！";
-    String label=Library.text(s,"code")+" · "+(cn.isEmpty()?"":cn+" · ")+Library.text(s,"name")+"  ("+s.optInt("count")+")";
-    if(!lower(label+" "+Library.text(s,"tw")).contains(q))continue;
-    labels.add(label);ids.add(sid);
-   }
-   choices.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_list_item_1,labels));
-  };
-  watch(input,filter);filter.run();
-  choices.setOnItemClickListener((p,v,i,k)->{
-   int sid=ids.get(i);
-   if(sid==shelf.sid||sid==a.lib.sid){if(sid==a.lib.sid)shelf=a.lib;picker.dismiss();search.setText("");return;}
-   input.setEnabled(false);choices.setEnabled(false);note.setText("正在读取本机卡库…");
-   a.net.execute(()->{
-    try{
-     Library loaded=Library.reference(a,sid);
-     a.runOnUiThread(()->{
-      if(a.isDestroyed()||!picker.isShowing()||!dialog.isShowing())return;
-      shelf=loaded;picker.dismiss();search.setText("");list.setSelection(0);
-     });
-    }catch(Exception ex){
-     a.runOnUiThread(()->{
-      if(a.isDestroyed()||!picker.isShowing())return;
-      note.setText("无法打开这个系列："+Endpoint.message(ex));input.setEnabled(true);choices.setEnabled(true);
-     });
-    }
-   });
-  });
   picker.show();
+ }
+ private void selectShelf(int sid){
+  if(sid==shelf.sid||sid==a.lib.sid){if(sid==a.lib.sid)shelf=a.lib;search.setText("");list.setSelection(0);return;}
+  ViewGroup bar=(ViewGroup)summary.getParent();bar.setEnabled(false);
+  for(int i=0;i<bar.getChildCount();i++)bar.getChildAt(i).setEnabled(false);
+  search.setEnabled(false);list.setEnabled(false);summary.setText("读取中…");
+  a.net.execute(()->{
+   try{
+    Library loaded=Library.reference(a,sid);
+    a.runOnUiThread(()->{if(a.isDestroyed()||!dialog.isShowing())return;
+     shelf=loaded;unlockShelf();search.setText("");list.setSelection(0);
+    });
+   }catch(Exception ex){
+    a.runOnUiThread(()->{if(a.isDestroyed()||!dialog.isShowing())return;
+     unlockShelf();render();a.say("无法打开这个系列："+Endpoint.message(ex));
+    });
+   }
+  });
+ }
+ private void unlockShelf(){
+  ViewGroup bar=(ViewGroup)summary.getParent();bar.setEnabled(true);
+  for(int i=0;i<bar.getChildCount();i++)bar.getChildAt(i).setEnabled(true);
+  search.setEnabled(true);list.setEnabled(true);
  }
 }

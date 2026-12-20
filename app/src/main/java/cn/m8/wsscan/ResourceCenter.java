@@ -1,7 +1,7 @@
 package cn.m8.wsscan;
 
 import android.app.AlertDialog;
-import android.text.*;
+import android.text.InputType;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -57,9 +57,10 @@ final class ResourceCenter {
   TextView local=note("正在统计本机已安装的资源…");box.addView(local);
   boolean unset=repo.isEmpty()&&a.api.base.isEmpty();
   box.addView(action(unset?"设置 GitHub 资源仓库":repo.isEmpty()?"当前：译卡簿 · 切换至 GitHub":"GitHub · "+repo+"  ›",()->source(dlg)),-1,-2);
-  if(!repo.isEmpty())box.addView(note("仅从所选仓库下载，先装基础包。"));
-  if(repo.equalsIgnoreCase(GitHubRelease.DEFAULT_REPO))
-   box.addView(note("公开库以卡号查询和组卡为主，不含官方卡图或效果译文。体验识别请安装 DEMO 的三种包。"));
+  if(!repo.isEmpty()){
+   String last=repo.equals(a.getPreferences(0).getString("coverage.repo",""))?a.getPreferences(0).getString("coverage.summary",""):"";
+   box.addView(note((last.isEmpty()?"选择下方资源包查看仓库覆盖。":"上次核对 · "+last+"\n")+"建议先装基础包。效果译文以卡片详情为准。"));
+  }
   String[] tips={"卡号或卡文，内容以系列说明为准","预计算分片，装好即可离线扫描","按需安装，离线查看详情图"};
   for(int i=0;i<KINDS.length;i++){
    final int which=i;
@@ -98,11 +99,14 @@ final class ResourceCenter {
   });
  }
  static class Item {
-  final String title,detail,search;
+  final String title,detail,search,code;
+  final long added;
+  final int sid;
   final JSONObject pack;
   final boolean installed;
   final long size;
-  Item(String t,String d,String q,JSONObject p,boolean ready){title=t;detail=d;search=q;pack=p;installed=ready;size=p==null?0:p.optLong("bytes");}
+  Item(int id,long when,String prefix,String t,String d,String q,JSONObject p,boolean ready){
+   sid=id;added=when;code=prefix;title=t;detail=d;search=q;pack=p;installed=ready;size=p==null?0:p.optLong("bytes");}
  }
  static String size(long n){
   return n>=1000000?String.format(Locale.CHINA,"%.2f MB",n/1000000d):Math.max(1,(n+999)/1000)+" KB";
@@ -111,30 +115,47 @@ final class ResourceCenter {
  void catalog(JSONObject manifest,int type)throws Exception{
   JSONArray remote=manifest.getJSONArray("series"),packsMeta=manifest.getJSONArray("packs");
   if(remote.length()>2000||packsMeta.length()>6000)throw new IOException("更新目录过大");
-  Map<Integer,JSONObject> files=new HashMap<>();
+  Map<String,JSONObject> files=new HashMap<>();
   for(int i=0;i<packsMeta.length();i++){
    JSONObject p=packsMeta.getJSONObject(i);
-   if(!KINDS[type].equals(p.optString("kind"))||!p.has("sid"))continue;
+   String kind=p.optString("kind");
+   if(!Arrays.asList(KINDS).contains(kind)||!p.has("sid"))continue;
    int sid=p.getInt("sid");
-   String wanted=sid+(type==0?"":"-"+KINDS[type])+".zip";
+   String wanted=sid+("base".equals(kind)?"":"-"+kind)+".zip";
    if(!wanted.equals(p.optString("name"))||!("packs/"+wanted).equals(p.optString("url"))||
      !p.optString("sha256").matches("(?i)[0-9a-f]{64}")||p.optLong("bytes")<1||p.optLong("bytes")>6L*1024*1024*1024)continue;
    if(!repo.isEmpty()){
     GitHubRelease.assetPath(p.getString("tag"),p.getString("asset"),p.getString("sha256"));
-    if(p.getLong("bytes")>=2147483648L||files.containsKey(sid))throw new IOException("GitHub 资源目录无效");
+    if(p.getLong("bytes")>=2147483648L||files.containsKey(wanted))throw new IOException("GitHub 资源目录无效");
    }
-   files.put(sid,p);
+   files.put(wanted,p);
   }
   List<Item> rows=new ArrayList<>();List<JSONObject> delta=new ArrayList<>();long bytes=0;int same=0;
+  int text=0,factsOnly=0,indexes=0,images=0;
+  Set<Integer> seen=new HashSet<>();
+  SeriesPicker.Seen dates=new SeriesPicker.Seen(a,repo.isEmpty()?a.api.base:repo,KINDS[type]);
   for(int i=0;i<remote.length();i++){
    JSONObject s=remote.getJSONObject(i);int sid=s.getInt("id"),total=s.optInt("count");
    if(total<=0)continue;
-   JSONObject p=files.get(sid);
+   if(!seen.add(sid))throw new IOException("资源目录含重复系列");
+   JSONObject base=files.get(sid+".zip"),index=files.get(sid+"-index.zip"),art=files.get(sid+"-images.zip");
+   if(art!=null&&(art.optInt("images")<1||art.optInt("images")>Math.min(total,12000)))art=null;
+   if(index!=null&&(index.optInt("refs")<1||index.optInt("refs")>total))index=null;
+   if(base!=null){if(s.optBoolean("factsOnly",false))factsOnly++;else text++;}
+   if(index!=null)indexes++;
+   if(art!=null)images++;
+   JSONObject p=type==0?base:type==1?index:art;
+   if(type==2&&i%5==0){
+    String progress="正在核验本机卡图 · "+(i+1)+" / "+remote.length();
+    a.runOnUiThread(()->a.info(progress));
+   }
    String code=s.optString("code"),cn=sid==175&&code.equals("CPK")?"超辉夜姬":Library.text(s,"zh");
+   long added=p==null?0:dates.get(sid,p.optLong("addedAt",s.optLong("addedAt")));
    String title=code+" · "+(cn.isEmpty()?s.optString("name"):cn);
    String search=(title+" "+s.optString("name")+" "+s.optString("tw")+" "+sid).toLowerCase(Locale.ROOT);
    if(p!=null){
-    p.remove("_series");
+    p.remove("_series");p.remove("_indexMeta");
+    if(type==1)p.put("_indexMeta",new JSONObject(s,new String[]{"code","name","zh","tw"}));
     if(!repo.isEmpty()&&type==0){
      if(!s.optString("hash").matches("[0-9a-f]{64}")||total>12000)throw new IOException("卡文清单无效");
      p.put("_series",new JSONObject(s,new String[]{"id","count","code","name","zh","tw","hash"}));
@@ -146,7 +167,7 @@ final class ResourceCenter {
    if(facts&&p!=null&&!ready){
     File local=Library.file(a,sid,".json");
     if(local.isFile()&&!packs.isPublicIndex(local)){
-     rows.add(new Item(title,"已保留本机资料 · 不用卡号索引覆盖",search,null,true));
+     rows.add(new Item(sid,added,code,title,"已保留本机资料 · 不用卡号索引覆盖",search,null,true));
      continue;
     }
    }
@@ -158,20 +179,27 @@ final class ResourceCenter {
     if(ready)same++;
     else{delta.add(p);bytes+=p.getLong("bytes");}
    }
-   rows.add(new Item(title,d,search,p,ready));
+   if(type==1&&p!=null&&base!=null&&!packs.same(s,base,0))d+="\n请先安装或更新同系列基础卡文";
+   if(type==0&&p!=null)d+="\n识别特征 "+(index==null?"未发布":index.optInt("refs")+" 条")+" · 卡图 "+(art==null?"未发布":art.optInt("images")+" 张");
+   rows.add(new Item(sid,added,code,title,d,search,p,ready));
   }
+  dates.save();
   rows.sort(Comparator.comparingInt(it->it.pack==null?2:it.installed?1:0));
+  String coverage="按系列：卡文 "+text+" · 仅卡号 "+factsOnly+" · 识别 "+indexes+" · 卡图 "+images;
+  if(!repo.isEmpty())a.getPreferences(0).edit().putString("coverage.repo",repo).putString("coverage.summary",coverage).apply();
+  final int published=type==0?text+factsOnly:type==1?indexes:images;
   final long amount=bytes;
   final int current=same;
   a.runOnUiThread(()->{
    if(a.isDestroyed())return;a.busy=false;a.summary();
-   list(manifest,type,rows,delta,amount,current);
+   list(manifest,type,rows,delta,amount,current,published,coverage);
   });
  }
- private void list(JSONObject manifest,int type,List<Item> all,List<JSONObject> delta,long amount,int current){
-  AlertDialog dlg=new AlertDialog.Builder(a).setTitle(TYPES[type]+"包").setNegativeButton("返回",null).create();
-  LinearLayout box=panel();
-  box.addView(note((repo.isEmpty()?"译卡簿":"GitHub · "+repo)+" 已发布 "+(delta.size()+current)+" / "+all.size()+" 个系列 · 本机最新 "+current+"\n仅更新变化的系列，点击列表可单独安装。"));
+ private void list(JSONObject manifest,int type,List<Item> all,List<JSONObject> delta,long amount,int current,int published,String coverage){
+  LinearLayout box=a.row(true);
+  SeriesPicker picker=new SeriesPicker(a,TYPES[type]+"包",true,box,null,null);
+  AlertDialog dlg=picker.dialog();
+  box.addView(note((repo.isEmpty()?"译卡簿":"GitHub · "+repo)+" 已发布 "+published+" / "+all.size()+" 个系列 · 本机最新 "+current+"\n"+coverage+"\n点系列单独安装。更新全部不受筛选影响。\n无新增日期时按首次发现，同批按系列编号排。"));
   boolean dynamic=type==0&&repo.isEmpty();
   String title=delta.isEmpty()?(dynamic?"核对卡文和术语":"暂无可更新的分片"):"更新全部 "+delta.size()+" 份 · "+size(amount);
   TextView update=a.btn(title,MainActivity.TEAL,MainActivity.WHITE,()->{
@@ -180,43 +208,14 @@ final class ResourceCenter {
   });
   if(delta.isEmpty()&&!dynamic){update.setEnabled(false);update.setAlpha(.55f);}
   box.addView(update,-1,-2);
-  EditText query=new EditText(a);query.setSingleLine();query.setHint("搜索代码、中文名或日文名");query.setTextSize(15);box.addView(query,-1,-2);
-  ArrayList<Item> shown=new ArrayList<>(all);
-  BaseAdapter adapter=new BaseAdapter(){
-   public int getCount(){return shown.size();}
-   public Item getItem(int i){return shown.get(i);}
-   public long getItemId(int i){return i;}
-   public View getView(int i,View recycled,ViewGroup parent){
-    LinearLayout r=(LinearLayout)recycled;
-    if(r==null){
-     r=a.row(true);r.setPadding(a.dp(4),a.dp(10),a.dp(4),a.dp(10));
-     TextView heading=a.txt("",15,MainActivity.INK,true);heading.setMaxLines(2);heading.setEllipsize(TextUtils.TruncateAt.END);r.addView(heading);
-     r.addView(a.txt("",13,MainActivity.GRAY,false));
-    }
-    Item item=getItem(i);
-    ((TextView)r.getChildAt(0)).setText(item.title);
-    TextView line=(TextView)r.getChildAt(1);line.setText(item.detail);
-    line.setTextColor(item.installed||item.pack==null?MainActivity.GRAY:MainActivity.TEAL);r.setAlpha(item.pack==null?.58f:1f);
-    return r;
-   }
-  };
-  ListView list=new ListView(a);list.setAdapter(adapter);box.addView(list,-1,Math.min(a.dp(370),a.getResources().getDisplayMetrics().heightPixels/2));
-  query.addTextChangedListener(new TextWatcher(){
-   public void beforeTextChanged(CharSequence s,int st,int c,int af){}
-   public void onTextChanged(CharSequence s,int st,int b,int c){}
-   public void afterTextChanged(Editable s){
-    String q=s.toString().trim().toLowerCase(Locale.ROOT);shown.clear();
-    for(Item item:all)if(item.search.contains(q))shown.add(item);
-    adapter.notifyDataSetChanged();list.setSelection(0);
-   }
-  });
-  list.setOnItemClickListener((v,row,i,id)->{
-   Item item=shown.get(i);
-   if(item.pack==null){a.say("当前来源尚未发布此资源");return;}
-   if(item.installed){a.say("已是最新，无需重复下载");return;}
-   confirm(dlg,Collections.singletonList(item.pack),item.size,item.title+" · "+TYPES[type]);
-  });
-  dlg.setView(box);dlg.show();
+  for(Item item:all){
+   picker.add(new SeriesPicker.Entry(item.sid,item.code,item.title,item.detail,item.search,item.added,
+    !item.installed&&item.pack!=null,item.pack==null?null:()->{
+     if(item.installed){a.say("已是最新，无需重复下载");return;}
+     confirm(dlg,Collections.singletonList(item.pack),item.size,item.title+" · "+TYPES[type]);
+    }));
+  }
+  picker.show();
  }
  private void confirm(AlertDialog parent,List<JSONObject> list,long bytes,String name){
   if(list.isEmpty())return;

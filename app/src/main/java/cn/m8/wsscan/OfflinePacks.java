@@ -2,7 +2,9 @@ package cn.m8.wsscan;
 
 import android.app.AlertDialog;
 import android.net.Uri;
-import android.content.*;
+import android.content.Context;
+import android.system.*;
+import java.nio.ByteBuffer;
 import android.graphics.BitmapFactory;
 import java.io.*;
 import java.net.HttpURLConnection;
@@ -48,7 +50,8 @@ final class OfflinePacks {
    JSONObject row=a.catalog.optJSONObject(i);
    if(row!=null&&name.equals(row.optString("id")))return row.optString("code",name);
   }
-  return name;
+  try{return new JSONObject(a.getSharedPreferences("index-meta",0).getString(name,"{}")).optString("code",name);}
+  catch(JSONException invalid){return name;}
  }
  private void status(String message){
   final String text=prefix+message;
@@ -106,8 +109,84 @@ final class OfflinePacks {
    if(!f.isFile())return false;
    String sum=p.optString("indexSha256");
    if(sum.matches("(?i)[0-9a-f]{64}"))return sum.equalsIgnoreCase(digest(new FileInputStream(f)));
-  }else if(!new File(root,"images").isDirectory())return false;
+  }else return sameImages(s,p);
   return p.getString("sha256").equalsIgnoreCase(a.getPreferences(0).getString("installed:"+p.getString("name"),""));
+ }
+ // Receipts are app-private, never accepted as ZIP entries. An old installed:
+ // flag or a matching number of files is not evidence of image membership.
+ private static String receipt(int sid){return "image-state-"+sid+".json";}
+ private static JSONObject imageState(JSONObject pack,SortedSet<String> codes,ImageShard actual)throws JSONException{
+  return new JSONObject().put("sha256",pack.getString("sha256")).put("bytes",pack.getLong("bytes"))
+   .put("codes",new JSONArray(codes)).put("content",actual.sha256);
+ }
+ // Skip rereading gigabytes only for previously verified, unchanged files.
+ // Include inode and change time: replacing a shared image invalidates every
+ // affected receipt even if file length and modification time are preserved.
+ private static String imageStamp(File dir,SortedSet<String> codes)throws Exception{
+  if(android.os.Build.VERSION.SDK_INT<27)return null; // No nanosecond stat on API 26.
+  MessageDigest md=MessageDigest.getInstance("SHA-256");
+  ByteBuffer fields=ByteBuffer.allocate(7*8);
+  for(String code:codes){
+   if(!Artwork.valid(code))throw new IOException("卡图编号无效");
+   StructStat s;
+   try{s=Os.lstat(new File(dir,code+".webp").getPath());}
+   catch(ErrnoException missing){throw new IOException("卡图缺失",missing);}
+   if(!OsConstants.S_ISREG(s.st_mode)||s.st_size<1||s.st_size>Artwork.LIMIT)throw new IOException("卡图文件异常");
+   md.update(code.getBytes(StandardCharsets.US_ASCII));md.update((byte)0);
+   fields.clear();
+   fields.putLong(s.st_dev).putLong(s.st_ino).putLong(s.st_size)
+    .putLong(s.st_mtim.tv_sec).putLong(s.st_mtim.tv_nsec).putLong(s.st_ctim.tv_sec).putLong(s.st_ctim.tv_nsec);
+   md.update(fields.array());
+  }
+  return hex(md.digest());
+ }
+ private boolean sameImages(JSONObject series,JSONObject pack)throws Exception{
+  int sid=series.getInt("id"),count=pack.optInt("images");
+  File dir=new File(root,"images"),state=new File(root,receipt(sid));
+  if(count<1||count>12000||!dir.isDirectory())return false;
+  String hash=pack.getString("sha256");
+  long bytes=pack.getLong("bytes");
+  SortedSet<String> codes=new TreeSet<>();
+  JSONObject known=null;
+  if(state.isFile())try{
+   JSONObject saved=new JSONObject(Endpoint.string(new FileInputStream(state),4000000));
+   if(hash.equalsIgnoreCase(saved.getString("sha256"))&&bytes==saved.getLong("bytes")
+      &&saved.getString("content").matches("[0-9a-f]{64}")){
+    JSONArray list=saved.getJSONArray("codes");
+    if(list.length()==count){
+     for(int i=0;i<count;i++)codes.add(list.getString(i));
+     if(codes.size()==count)known=saved;
+    }
+   }
+  }catch(IOException|JSONException invalid){/* Rebuild from the verified shelf below. */}
+
+  String stamp;
+  ImageShard actual;
+  try{
+   if(known==null){
+    // sync.json v1 has no image file list. A matching base supplies candidates
+    // only; the reconstructed ZIP must still match the source byte for byte.
+    File shelf=Library.file(a,sid,".json");
+    if(!shelf.isFile()||!digest(new FileInputStream(shelf)).equalsIgnoreCase(series.getString("hash")))return false;
+    JSONArray cards=Library.validate(Endpoint.string(new FileInputStream(shelf),32000000));
+    if(cards.length()!=series.getInt("count"))return false;
+    codes.clear();
+    for(int i=0;i<cards.length();i++){
+     String code=Library.text(cards.getJSONObject(i),"img");
+     if(Artwork.valid(code)&&new File(dir,code+".webp").isFile())codes.add(code);
+    }
+    if(codes.size()!=count)return false;
+   }
+   stamp=imageStamp(dir,codes);
+   if(known!=null&&stamp!=null&&stamp.equals(known.optString("stamp")))return true;
+   actual=ImageShard.read(dir,codes);
+   if(known==null){
+    if(actual.bytes!=bytes||!actual.sha256.equalsIgnoreCase(hash))return false;
+   }else if(!actual.sha256.equals(known.getString("content")))return false;
+  }catch(InterruptedIOException stop){throw stop;}
+  catch(IOException|JSONException invalid){return false;}
+  if(known==null||stamp!=null)Library.atomic(state,imageState(pack,codes,actual).put("stamp",stamp).toString());
+  return true;
  }
  // Never downgrade an independently imported catalog to a numbers-only shelf.
  boolean isPublicIndex(File f){
@@ -142,6 +221,7 @@ final class OfflinePacks {
     JSONArray rows=Library.validate(body);
     if(rows.length()!=entry.getInt("count"))throw new IOException("目录和卡片数量不符，请稍后重试");
     Library.atomic(Library.file(a,sid,".json"),body);
+    SeriesPicker.remember(a,Collections.singletonList("series-"+sid+".json"),System.currentTimeMillis());
    }
    String termsHash=manifest.getString("termsHash");File terms=new File(root,"terms.json");
    if(!terms.isFile()||!digest(new FileInputStream(terms)).equalsIgnoreCase(termsHash)){
@@ -159,7 +239,8 @@ final class OfflinePacks {
     for(JSONObject pack:packs){
      checkStop();prefix=(done+1)+" / "+packs.size()+" · "+pack.getString("name")+" · ";
      status("正在下载…");download(pack,github);
-     a.getPreferences(0).edit().putString("installed:"+pack.getString("name"),pack.getString("sha256")).apply();
+     if(!"images".equals(pack.getString("kind")))
+      a.getPreferences(0).edit().putString("installed:"+pack.getString("name"),pack.getString("sha256")).apply();
      done++;
     }
     finish("已安装 "+done+" 个资源包",changedIndex);
@@ -284,7 +365,18 @@ final class OfflinePacks {
     }
    }
    checkStop();
-   if(pack!=null&&"images".equals(pack.getString("kind"))&&pack.has("images")&&images!=pack.getInt("images"))throw new IOException("卡图数量不符");
+   if(pack!=null&&"images".equals(pack.getString("kind"))){
+    if(images!=pack.getInt("images"))throw new IOException("卡图数量不符");
+    // download() checked ZIP size and digest. Commit exact membership with
+    // the images so custom ZIP layouts also work without an installed base.
+    SortedSet<String> codes=new TreeSet<>();
+    for(String path:changed)codes.add(path.substring("images/".length(),path.length()-".webp".length()));
+    String key=receipt(pack.getInt("sid"));
+    ImageShard actual=ImageShard.read(new File(stage,"images"),codes);
+    Library.atomic(new File(stage,key),imageState(pack,codes,actual).toString());
+    changed.add(key);
+    checkStop();
+   }
    if(changed.isEmpty())throw new IOException("没有可导入的数据");
    ArrayList<String> replaced=new ArrayList<>();
    try{
@@ -299,12 +391,9 @@ final class OfflinePacks {
     }
     if(preserve)throw new IOException("安装失败，已保留还原资料");throw error;
    }
-   if(pack==null&&images>0){
-    SharedPreferences preferences=a.getPreferences(0);
-    SharedPreferences.Editor editor=preferences.edit();
-    for(String k:preferences.getAll().keySet())if(k.startsWith("installed:")&&k.endsWith("-images.zip"))editor.remove(k);
-    editor.apply();
-   }
+   SeriesPicker.remember(a,changed,System.currentTimeMillis());
+   if(pack!=null&&pack.has("_indexMeta"))a.getSharedPreferences("index-meta",0).edit()
+    .putString(pack.optString("sid"),pack.optString("_indexMeta")).apply();
    changedIndex|=shards>0;
    return "已导入 "+text+" 个系列、"+shards+" 份索引、"+images+" 张卡图";
   }finally{if(!preserve)clean(stage);}
@@ -315,7 +404,7 @@ final class OfflinePacks {
   JSONArray catalog=catalog(a);
   a.runOnUiThread(()->{
    end();if(a.isDestroyed())return;a.catalog=catalog;a.busy=false;a.activate(fresh);a.say(note);
-   if(use)a.enableGlobal();else a.start();
+   if(use)a.restoreScope();else a.start();
   });
  }
 }

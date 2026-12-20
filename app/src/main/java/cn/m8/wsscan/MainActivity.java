@@ -171,31 +171,36 @@ public class MainActivity extends ComponentActivity {
   packs=new OfflinePacks(this);collection=new CollectionBook(this);
   build();
   int sid=getPreferences(0).getInt("sid",Library.CPK);
-  net.execute(()->{try{packs.prepare();boolean bundled=Library.hasStarter(this);Library loaded=Library.load(this,sid);
+  net.execute(()->{try{packs.prepare();SeriesPicker.migrate(this);boolean bundled=Library.hasStarter(this);Library loaded=Library.load(this,sid);
    JSONArray directory;
    try{directory=OfflinePacks.catalog(this);}catch(Exception ex){directory=new JSONArray();}
    JSONArray available=directory;
    Library l=loaded;runOnUiThread(()->{
     if(isDestroyed())return;catalog=available;hasStarter=bundled;activate(l);
-    if((l.engine==null||getPreferences(0).getBoolean("global",true))&&!packs.indexes().isEmpty())enableGlobal();
+    if((l.engine==null||getPreferences(0).getBoolean("global",true))&&!packs.indexes().isEmpty())restoreScope();
     else if(!album)start();
     if(bundled&&sid!=l.sid&&l.engine!=null)say("旧识别库不可用，已载入内置系列");
    });}
    catch(Exception e){runOnUiThread(()->info("读取失败："+e.getMessage()));}});
+ }
+ void restoreScope(){
+  String selected=getPreferences(0).getString("scan.shard","");
+  for(File f:packs.indexes())if(f.getName().equals(selected)){enableGlobal(f);return;}
+  enableGlobal();
  }
  void enableGlobal(){enableGlobal(null);}
  void enableGlobal(File only){
   if(busy||lib==null)return;
   List<File> files=only==null?packs.indexes():Collections.singletonList(only);
   if(files.isEmpty()){say("请先导入识别包");return;}
-  busy=true;freeze();status.setText("读取所有已安装分片…");
+  busy=true;freeze();status.setText(only==null?"读取所有已安装分片…":"正在切换识别库…");
   vision.execute(()->{
    closeGlobal();recentShelf=null;
    try{
     GlobalIndex current=GlobalIndex.open(files);global=current;
     runOnUiThread(()->{
      if(isDestroyed())return;busy=false;
-     getPreferences(0).edit().putBoolean("global",true).apply();
+     getPreferences(0).edit().putBoolean("global",true).putString("scan.shard",only==null?"":only.getName()).apply();
      scope=only==null?"全库":packs.shardName(only);pack.setText(scope+" ▾");summary();start();
     });
    }catch(Exception ex){runOnUiThread(()->{if(isDestroyed())return;busy=false;getPreferences(0).edit().putBoolean("global",false).apply();pack.setText(lib.name+" ▾");summary();say((lib.engine==null?"分片未启用":"已恢复单系列")+" · "+Endpoint.message(ex));start();});}
@@ -419,25 +424,30 @@ public class MainActivity extends ComponentActivity {
  }
  void pickSeries(){
   if(lib==null||busy){say("请等待当前操作完成");return;}
-  ArrayList<String> names=new ArrayList<>();ArrayList<Integer> ids=new ArrayList<>();
-  if(hasStarter){ids.add(Library.CPK);names.add("超辉夜姬！ · CPK 内置 / 旧库");}
-  File[] fs=getFilesDir().listFiles();
-  if(fs!=null)for(File f:fs)if(f.getName().matches("series--?[0-9]+\\.json")){
-   int id=Integer.parseInt(f.getName().substring(7,f.getName().length()-5));if((hasStarter&&id==Library.CPK)||!Library.file(this,id,".bin").isFile())continue;
-   ids.add(id);names.add(getPreferences(0).getString("name"+id,"系列 "+id));
-  }
   List<File> shards=packs.indexes();
-  for(File f:shards)names.add(packs.shardName(f)+" · 已装分片");
-  if(!shards.isEmpty())names.add("全库扫描 · 所有已安装分片");
-  names.add("资源管理 · 下载或导入");
-  new AlertDialog.Builder(this).setTitle("选择本机识别库").setItems(names.toArray(new String[0]),(d,i)->{
-   int n=i-ids.size();
-   if(n>=0&&n<shards.size()){enableGlobal(shards.get(n));return;}
-   if(!shards.isEmpty()&&n==shards.size()){enableGlobal();return;}
-   if(n>=0){packs.chooser();return;}
-   freeze();status.setText("切换系列");
-   int id=ids.get(i);busy=true;net.execute(()->{try{Library l=Library.load(this,id);runOnUiThread(()->{if(isDestroyed())return;busy=false;getPreferences(0).edit().putBoolean("global",false).apply();closeGlobal();activate(l);start();});}catch(Exception e){fail(e);}});
-  }).setNegativeButton("取消",null).show();
+  SeriesPicker picker=new SeriesPicker(this,"选择本机识别库",false,null,packs::chooser,shards.isEmpty()?null:this::enableGlobal);
+  if(hasStarter)picker.local(Library.CPK,"CPK","series-175.bin","内置 / 旧库",()->legacySeries(Library.CPK));
+  File[] fs=getFilesDir().listFiles();
+  if(fs!=null)for(File f:fs)if(f.getName().matches("series--?[0-9]{1,8}\\.json")){
+   int id=Integer.parseInt(f.getName().substring(7,f.getName().length()-5));
+   File bin=Library.file(this,id,".bin");
+   if((hasStarter&&id==Library.CPK)||!bin.isFile())continue;
+   picker.local(id,getPreferences(0).getString("name"+id,"系列 "+id),bin.getName(),"旧库",()->legacySeries(id));
+  }
+  String selected=getPreferences(0).getString("scan.shard","");
+  for(File f:shards){
+   String name=f.getName();int id=name.equals("global.wsi")?Integer.MIN_VALUE:Integer.parseInt(name.substring(0,name.length()-4));
+   String suffix=global!=null&&name.equals(selected)?"当前识别库":"已装分片";
+   picker.local(id,id==Integer.MIN_VALUE?"合并索引":packs.shardName(f),"indexes/"+name,suffix,()->enableGlobal(f));
+  }
+  picker.show();
+ }
+ private void legacySeries(int id){
+  freeze();status.setText("切换系列");busy=true;
+  net.execute(()->{try{
+   Library l=Library.load(this,id);
+   runOnUiThread(()->{if(isDestroyed())return;busy=false;getPreferences(0).edit().putBoolean("global",false).remove("scan.shard").apply();closeGlobal();activate(l);start();});
+  }catch(Exception e){fail(e);}});
  }
  void translate(JSONObject card){
   if(!online())return;

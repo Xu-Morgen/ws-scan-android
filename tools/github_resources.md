@@ -45,3 +45,18 @@ python tools/github_resources.py --manifest ../input/sync-local.json --packs ../
 - `series[]`：`id, code, name, zh, tw, count, hash`；`hash` 是解压后卡文 JSON 的 SHA-256。只包含获选分片涉及的系列。术语库与用户数据不属于本协议。
 - `packs[]`：`sid, kind, name, url, count, refs, images, bytes, sha256, tag, asset`；识别包额外提供 `indexSha256`，对应解压后 WSI。类型为 `base`、`index`、`images`。逻辑 `name` 和 `url=packs/<name>` 用于兼容旧协议，并不是 GitHub 下载地址。
 - 每个附件都锚定自己的 `tag`，实际地址固定为 `https://github.com/<owner>/<repo>/releases/download/<tag>/<sha256>.zip`。不要从清单接收任意域名或访问令牌。为使识别结果可以显示详情，请同时提供对应系列的基础卡文，优先安装卡文，再装识别和卡图包。
+
+## 整包导入与卡图核验
+
+导入 ZIP 不联网，也不信任包内自报的分片状态。下次打开「离线卡图包」时，应用使用当前来源的清单核对。首次核验用匹配 `series[].hash` 的本机卡文取候选 `img`，仅统计已安装的独立文件，不含临时缓存。按系列去重，跨系列共享的图片在各自分片中分别核验。数量、重现的 ZIP 字节数和 SHA-256 都匹配才记录为最新。清单未提供逐卡译文覆盖，卡文条数不等于翻译条数。
+
+data-v2 的图片分片按 **图号**（不带扩展名）升序排列；使用 Python `zipfile.ZipInfo("images/"+code+".webp", (2026,1,1,0,0,0))`、`create_system=0`、`ZIP_STORED` 和默认文件属性。应用只向摘要写入这些 ZIP 字节，不生成第二份 ZIP。其他打包方式若无法重现，仍可按系列下载。通过下载校验后保存确切成员和内容指纹，后续检查逐一核对文件。Android 8.1+ 在文件身份、大小和纳秒级修改及状态变更时间均未变化时复用核验结果，否则重新计算内容指纹；Android 8.0 每次重算。缺失或内容不符的分片可重新安装。
+
+JDK 17 离线回归（PowerShell，使用已配置的 Android SDK）：
+
+```powershell
+$src = 'app/src/main/java/cn/m8/wsscan'
+$sdk = "$env:ANDROID_HOME/platforms/android-35/android.jar"
+javac -encoding UTF-8 -cp $sdk -d build/tests "$src/Endpoint.java" "$src/Artwork.java" "$src/ImageShard.java" tools/ImageShardCheck.java
+java -cp "build/tests;$sdk" cn.m8.wsscan.ImageShardCheck
+```
