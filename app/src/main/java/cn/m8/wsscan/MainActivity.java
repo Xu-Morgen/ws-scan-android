@@ -36,6 +36,7 @@ public class MainActivity extends ComponentActivity {
  private boolean firstStart=true;
  private boolean hasStarter;
  OfflinePacks packs;
+ UpdateCheck updates;
  volatile GlobalIndex global;
  String scope="全库";
  ActivityResultLauncher<String[]> importPack,importBook;
@@ -93,6 +94,8 @@ public class MainActivity extends ComponentActivity {
   add(head,btn("查卡",0xff214a44,WHITE,this::manual),0,6);
   add(head,btn("资源",0xff214a44,WHITE,packs::chooser),0,6);
   add(head,btn("连接",0xff214a44,MINT,this::settings),0,6);scanner.addView(head,-1,-2);
+  updates=new UpdateCheck(this);
+  scanner.addView(updates.banner,-1,-2);
   stage=new FrameLayout(this);stage.setBackgroundColor(0xff071815);
   preview=new PreviewView(this);preview.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);preview.setScaleType(PreviewView.ScaleType.FIT_CENTER);
   still=new ImageView(this);still.setScaleType(ImageView.ScaleType.FIT_CENTER);still.setVisibility(View.GONE);
@@ -258,9 +261,9 @@ public class MainActivity extends ComponentActivity {
   if(!locked){freeze();status.setText("已锁定 · 点下面的识别结果查看详情");}
   else{epoch++;locked=false;last="";repeat=0;welcome();overlay.clear();hold.setText("锁定结果");status.setText("正在识别…");}
  }
- @Override protected void onResume(){super.onResume();onScreen=true;}
+ @Override protected void onResume(){super.onResume();onScreen=true;updates.resume();}
  @Override protected void onPause(){onScreen=false;super.onPause();}
- @Override protected void onDestroy(){epoch++;onScreen=false;room.dispose();if(provider!=null)provider.unbindAll();diagnostics.shutdownNow();net.shutdownNow();vision.execute(this::closeGlobal);vision.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){updates.close();epoch++;onScreen=false;room.dispose();if(provider!=null)provider.unbindAll();diagnostics.shutdownNow();net.shutdownNow();vision.execute(this::closeGlobal);vision.shutdown();super.onDestroy();}
  void frame(ImageProxy image){
   try{
    int token=epoch;Library l=lib;
@@ -361,7 +364,7 @@ public class MainActivity extends ComponentActivity {
   ConnectionSheet.show(this);
  }
  void configure(Endpoint e){
-  api=e;nextLookup.clear();refreshing=null;summary();say("连接设置已保存");
+  api=e;updates.settingsChanged();nextLookup.clear();refreshing=null;summary();say("连接设置已保存");
   if(reader!=null){details.refresh();if(!room.active())lookup();}
  }
  boolean online(){

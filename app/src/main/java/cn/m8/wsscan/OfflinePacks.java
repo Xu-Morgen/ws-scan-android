@@ -88,13 +88,14 @@ final class OfflinePacks {
    }catch(Exception e){stopped(e);}
   });
  }
- void check(int type,String repo){
+ void check(int type,String repo){check(type,repo,null);}
+ void check(int type,String repo,Set<String> selected){
   if(a.api.offline||a.busy||repo.isEmpty()&&!a.online())return;
   a.busy=true;a.info("正在核对本机分片与"+(repo.isEmpty()?"译卡簿":" GitHub ")+"目录…");
   a.net.execute(()->{try{
    JSONObject manifest=new JSONObject(repo.isEmpty()?a.api.request("sync",false,false):new GitHubRelease(repo,a.api.seconds).manifest());
    if(!repo.isEmpty()&&manifest.optInt("version")!=1)throw new IOException("GitHub 资源目录版本不兼容");
-   new ResourceCenter(a,this).catalog(manifest,type);
+   new ResourceCenter(a,this).catalog(manifest,type,selected);
   }catch(Exception e){a.fail(e);}});
  }
  boolean same(JSONObject s,JSONObject p,int type)throws Exception{
@@ -114,7 +115,7 @@ final class OfflinePacks {
  }
  // Receipts are app-private, never accepted as ZIP entries. An old installed:
  // flag or a matching number of files is not evidence of image membership.
- private static String receipt(int sid){return "image-state-"+sid+".json";}
+ static String receipt(int sid){return "image-state-"+sid+".json";}
  private static JSONObject imageState(JSONObject pack,SortedSet<String> codes,ImageShard actual)throws JSONException{
   return new JSONObject().put("sha256",pack.getString("sha256")).put("bytes",pack.getLong("bytes"))
    .put("codes",new JSONArray(codes)).put("content",actual.sha256);
@@ -391,6 +392,7 @@ final class OfflinePacks {
     }
     if(preserve)throw new IOException("安装失败，已保留还原资料");throw error;
    }
+   a.runOnUiThread(()->{if(!a.isDestroyed())a.updates.installed(pack==null?null:pack.optString("name"));});
    SeriesPicker.remember(a,changed,System.currentTimeMillis());
    if(pack!=null&&pack.has("_indexMeta"))a.getSharedPreferences("index-meta",0).edit()
     .putString(pack.optString("sid"),pack.optString("_indexMeta")).apply();

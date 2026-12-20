@@ -1,5 +1,12 @@
 # 公开版本验收 · 2026-12-20
 
+## 1.5.2 · 2026-12-20
+
+- versionCode 9、社区版原签名，SHA-256：ca687ad5a7d282b9aa57a931fda8a675015290eefc357826c431bcf6cdf2a1a7。离线构建、对齐、v2/v3 和三组 JDK 测试通过。Lint 0 错误、30 警告。
+- Android 11 模拟器：正式 1.5.1 导入旧 CPK 卡文后覆盖升级，保留 168 条记录，首次启动自动发现 1 份差异。冷启动未重复检测，仅更新提示中的 1 份后手动复查无差异。关闭自动检查后重启设置保留，仅离线模式下手动检测禁用。
+- 独立调试包模拟版本号 1.5.0，成功提示公开版 1.5.1，浏览器收到对应标签地址。并非旧正式版已支持此功能。未做实体机测试。
+
+
 - [v1.5.0](https://github.com/Xu-Morgen/ws-scan-android/releases/tag/v1.5.0) 源码 7c00b7d010f2ad7898db9d179797bd092059ebe8，Android 8+，versionCode 7。离线构建及 JVM 下载测试通过；Android Lint 0 错误、27 警告。
 - [data-v1](https://github.com/Xu-Morgen/ws-scan-resources/releases/tag/data-v1) 源码 6bdff1d1b1bae37c87f5b2a82eb3f4e255598ec1。对照 [SHA256SUMS](https://github.com/Xu-Morgen/ws-scan-resources/blob/data-v1/SHA256SUMS) 匿名回下载并校验 176/176 个附件；facts.py 复核清单及全部 173 个分片。
 - 公开下载的 APK 为 3,447,495 字节。SHA-256：bbdef5d6b17ad0b093d18c28e9a53b4e70b5375a659ec3add44f40c1e0b291b5。zipalign、v2/v3 签名验证通过。证书 SHA-256：0c1ff6422758b29f763234d6fabe585b0b5a4649741d1a7fc535843a9491b4f4。

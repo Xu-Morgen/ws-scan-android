@@ -34,7 +34,7 @@ final class ResourceCenter {
  }
  private void setSource(AlertDialog dlg,String name){
   a.getPreferences(0).edit().putString(GitHubRelease.PREF,name).apply();
-  dlg.dismiss();packs.chooser();
+  a.updates.settingsChanged();dlg.dismiss();packs.chooser();
  }
  private LinearLayout panel(){
   LinearLayout box=a.row(true);
@@ -55,6 +55,7 @@ final class ResourceCenter {
   LinearLayout box=panel();
   ScrollView scroll=new ScrollView(a);scroll.addView(box);
   TextView local=note("正在统计本机已安装的资源…");box.addView(local);
+  box.addView(action("检查更新 · 应用与已装资源",()->{dlg.dismiss();a.updates.show();}),-1,-2);
   boolean unset=repo.isEmpty()&&a.api.base.isEmpty();
   box.addView(action(unset?"设置 GitHub 资源仓库":repo.isEmpty()?"当前：译卡簿 · 切换至 GitHub":"GitHub · "+repo+"  ›",()->source(dlg)),-1,-2);
   if(!repo.isEmpty()){
@@ -111,8 +112,7 @@ final class ResourceCenter {
  static String size(long n){
   return n>=1000000?String.format(Locale.CHINA,"%.2f MB",n/1000000d):Math.max(1,(n+999)/1000)+" KB";
  }
- // Called on the single network worker; hashes compare actual installed data, including offline ZIP imports.
- void catalog(JSONObject manifest,int type)throws Exception{
+ static Map<String,JSONObject> validatedFiles(JSONObject manifest,String repo)throws Exception{
   JSONArray remote=manifest.getJSONArray("series"),packsMeta=manifest.getJSONArray("packs");
   if(remote.length()>2000||packsMeta.length()>6000)throw new IOException("更新目录过大");
   Map<String,JSONObject> files=new HashMap<>();
@@ -130,6 +130,12 @@ final class ResourceCenter {
    }
    files.put(wanted,p);
   }
+  return files;
+ }
+ // A notification can open only the changed installed shards. Revalidate before offering downloads.
+ void catalog(JSONObject manifest,int type,Set<String> selected)throws Exception{
+  JSONArray remote=manifest.getJSONArray("series");
+  Map<String,JSONObject> files=validatedFiles(manifest,repo);
   List<Item> rows=new ArrayList<>();List<JSONObject> delta=new ArrayList<>();long bytes=0;int same=0;
   int text=0,factsOnly=0,indexes=0,images=0;
   Set<Integer> seen=new HashSet<>();
@@ -145,6 +151,7 @@ final class ResourceCenter {
    if(index!=null)indexes++;
    if(art!=null)images++;
    JSONObject p=type==0?base:type==1?index:art;
+   if(selected!=null&&(p==null||!selected.contains(p.getString("name"))))continue;
    if(type==2&&i%5==0){
     String progress="正在核验本机卡图 · "+(i+1)+" / "+remote.length();
     a.runOnUiThread(()->a.info(progress));
@@ -192,16 +199,17 @@ final class ResourceCenter {
   final int current=same;
   a.runOnUiThread(()->{
    if(a.isDestroyed())return;a.busy=false;a.summary();
-   list(manifest,type,rows,delta,amount,current,published,coverage);
+   list(manifest,type,rows,delta,amount,current,published,coverage,selected!=null);
   });
  }
- private void list(JSONObject manifest,int type,List<Item> all,List<JSONObject> delta,long amount,int current,int published,String coverage){
+ private void list(JSONObject manifest,int type,List<Item> all,List<JSONObject> delta,long amount,int current,int published,String coverage,boolean limited){
   LinearLayout box=a.row(true);
   SeriesPicker picker=new SeriesPicker(a,TYPES[type]+"包",true,box,null,null);
   AlertDialog dlg=picker.dialog();
-  box.addView(note((repo.isEmpty()?"译卡簿":"GitHub · "+repo)+" 已发布 "+published+" / "+all.size()+" 个系列 · 本机最新 "+current+"\n"+coverage+"\n点系列单独安装。更新全部不受筛选影响。\n无新增日期时按首次发现，同批按系列编号排。"));
-  boolean dynamic=type==0&&repo.isEmpty();
-  String title=delta.isEmpty()?(dynamic?"核对卡文和术语":"暂无可更新的分片"):"更新全部 "+delta.size()+" 份 · "+size(amount);
+  if(limited)box.addView(note("仅显示本次提醒的已装分片。请核对来源，仓库版本可能早于本机资料。"));
+  else box.addView(note((repo.isEmpty()?"译卡簿":"GitHub · "+repo)+" 已发布 "+published+" / "+all.size()+" 个系列 · 本机最新 "+current+"\n"+coverage+"\n点系列单独安装。更新全部不受筛选影响。\n无新增日期时按首次发现，同批按系列编号排。"));
+  boolean dynamic=!limited&&type==0&&repo.isEmpty();
+  String title=delta.isEmpty()?(dynamic?"核对卡文和术语":"暂无可更新的分片"):(limited?"更新已装 ":"更新全部 ")+delta.size()+" 份 · "+size(amount);
   TextView update=a.btn(title,MainActivity.TEAL,MainActivity.WHITE,()->{
    if(dynamic){dlg.dismiss();packs.syncText(manifest);}
    else confirm(dlg,delta,amount,TYPES[type]);
