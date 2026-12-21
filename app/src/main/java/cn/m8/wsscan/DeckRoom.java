@@ -75,12 +75,16 @@ final class DeckRoom extends LinearLayout {
   a.add(buttons,a.btn("＋ 新建",TEAL,WHITE,()->book.create(null,null)),1,0);
   a.add(buttons,a.btn("导入卡组码",PALE,TEAL,this::paste),1.4f,6);
   a.add(buttons,a.btn("收藏夹",PALE,TEAL,book::favorites),1,6);
+  LinearLayout battle=bar(PAPER);
+  a.add(battle,a.btn("超辉夜姬  ·  预组与 AI 对战",DARK,MINT,()->DuelLobby.open(a,null)),1,0);
+  a.add(battle,a.btn("单卡编译",PALE,TEAL,()->EffectAgent.single(a)),0,5);
   ScrollView scroll=new ScrollView(a);LinearLayout body=a.row(true);
   body.setPadding(a.dp(14),a.dp(15),a.dp(14),a.dp(18));scroll.addView(body,-1,-2);
   addView(scroll,new LayoutParams(-1,0,1));
+  body.addView(a.btn("离线 AI 助手  ·  挑战与演示",PALE,TEAL,()->AssistantCenter.open(a)),-1,-2);
   JSONArray decks=book.decks();
   TextView hint=a.txt(decks.length()==0?"新建卡组后，点「查卡加牌」连续选牌。\n也可以从扫描详情加入，不限张数。":"点卡组按图查效果 · 长按可设为启动直达",14,GRAY,false);
-  hint.setPadding(0,0,0,a.dp(8));body.addView(hint,-1,-2);
+  hint.setPadding(0,a.dp(12),0,a.dp(8));body.addView(hint,-1,-2);
   List<JSONObject> ordered=new ArrayList<>();
   for(int i=0;i<decks.length();i++)ordered.add(decks.optJSONObject(i));
   JSONObject recent=book.recent();
@@ -137,6 +141,10 @@ final class DeckRoom extends LinearLayout {
   a.add(actions,a.btn("＋ 查卡加牌",TEAL,WHITE,this::choose),0,0);
   note=a.txt("",13,INK,true);note.setGravity(Gravity.CENTER);a.add(actions,note,1,3);
   mode=a.btn("编辑",PALE,TEAL,()->{editing=!editing;mode.setText(editing?"完成":"编辑");render();});a.add(actions,mode,0,3);
+  LinearLayout match=bar(PAPER);
+  a.add(match,a.btn("AI 对战",DARK,MINT,()->DuelLobby.open(a,current)),1,0);
+  a.add(match,a.btn("离线 AI 助手",PALE,TEAL,()->{hideKeyboard();AssistantCenter.open(a);}),1.35f,5);
+  a.add(match,a.btn("卡效助手",PALE,TEAL,()->EffectAgent.open(a,current)),1,5);
   LinearLayout search=bar(PAPER);search.setPadding(a.dp(10),a.dp(6),a.dp(10),0);
   query=new EditText(a);query.setHint("搜卡名、卡号或效果");query.setSingleLine();query.setTextSize(15);
   query.setBackground(a.rounded(WHITE,10));query.setPadding(a.dp(12),a.dp(10),a.dp(8),a.dp(10));
@@ -163,7 +171,7 @@ final class DeckRoom extends LinearLayout {
  }
  private void choose(){
   hideKeyboard();Library initial=shelf!=null?shelf:a.lib;
-  if(initial==null||initial.cards.isEmpty()){a.say("请先返回首页，在「资源」安装基础卡文包");return;}
+  if(initial==null||initial.cards.isEmpty())try{initial=DuelLobby.practice(a);}catch(Exception e){a.say("请先安装基础卡文包");return;}
   new CardSearch(a,initial,()->{filter="";query.setText("");render();grid.setSelection(Math.max(0,cards().length()-1));},
     (lib,card)->{
      book.addTo(current,lib,card,false);
@@ -219,6 +227,10 @@ final class DeckRoom extends LinearLayout {
   for(int i=0;i<cat.length();i++){
    JSONObject s=cat.optJSONObject(i);if(s!=null&&s.optInt("count")>0)known.add(s.optInt("id"));
   }
+  if(!Library.file(a,175,".json").isFile()&&ids.stream().anyMatch(id->id.startsWith("CPK/WE53-")))try{
+   Library index=DuelLobby.practice(a);
+   for(String id:ids)if(index.cards.containsKey(id)){out.cards.put(id,index.cards.get(id));out.sids.put(id,175);}
+  }catch(Exception ignored){}
   Set<Integer> order=new LinkedHashSet<>(hints.values());order.retainAll(known);order.addAll(known);
   for(int sid:order){
    if(generation!=token||out.cards.size()==ids.size())break;
@@ -260,6 +272,9 @@ final class DeckRoom extends LinearLayout {
  }
  private void open(String id){
   hideKeyboard();
+  if(rows.containsKey(id)&&rows.get(id).optBoolean("practice")){
+   new AlertDialog.Builder(a).setTitle(id).setMessage(Library.display(rows.get(id))+"\n练习索引 · 在资源中安装 CPK 基础卡文可查看正式卡名和卡效。").setPositiveButton("返回",null).show();return;
+  }
   Integer sid=series.get(id);
   if(sid==null){a.say(loading?"正在读取本机卡文":"未收录 "+id+"，请更新基础卡文包");return;}
   if(shelf!=null&&shelf.sid==sid&&shelf.cards.containsKey(id)){a.open(shelf,id,"卡组查阅");return;}
@@ -322,6 +337,10 @@ final class DeckRoom extends LinearLayout {
    });
   });
  }
+ void copyCode(String code){
+  try{a.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("WS 卡组码",code));a.say("已复制卡组码");}
+  catch(Exception e){a.say("复制失败，请稍后重试");}
+ }
  private void share(){
   try{
    String code=book.code(current);
@@ -330,10 +349,7 @@ final class DeckRoom extends LinearLayout {
    content.setPadding(a.dp(18),a.dp(8),a.dp(18),a.dp(10));content.setMaxLines(5);
    new AlertDialog.Builder(a).setTitle("卡组码 · "+summary(cards()))
     .setMessage("只分享这副卡组的名称、卡号、系列和数量，不含卡图。另一台 WS 识卡可离线导入。")
-    .setView(content).setPositiveButton("复制卡组码",(d,i)->{
-     try{a.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("WS 卡组码",code));a.say("已复制卡组码");}
-     catch(Exception e){a.say("复制失败，请尝试分享");}
-    }).setNeutralButton("分享",(d,i)->{
+    .setView(content).setPositiveButton("复制卡组码",(d,i)->copyCode(code)).setNeutralButton("分享",(d,i)->{
      Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,code);
      try{a.startActivity(Intent.createChooser(send,"分享卡组码"));}catch(Exception ex){a.say("请改用复制卡组码");}
     }).setNegativeButton("关闭",null).show();
@@ -360,7 +376,7 @@ final class DeckRoom extends LinearLayout {
      Resolved found=resolve(code.counts.keySet(),code.sids,token);
      a.runOnUiThread(()->{
       if(generation!=token||!dlg.isShowing()||a.isDestroyed())return;
-      dlg.dismiss();preview(code,found);
+      dlg.dismiss();preview(code,found.sids,found.cards);
      });
     }catch(Exception ex){a.runOnUiThread(()->{
      if(!dlg.isShowing()||a.isDestroyed())return;
@@ -370,7 +386,7 @@ final class DeckRoom extends LinearLayout {
    });
   });
  }
- private void preview(DeckCode code,Resolved found){
+ void preview(DeckCode code,Map<String,Integer> resolved,Map<String,JSONObject> localCards){
   String candidate=code.name;
   for(int i=2;book.find(candidate)>=0;i++){
    String suffix=" ("+i+")";int limit=Math.min(100-suffix.length(),code.name.length());
@@ -380,15 +396,15 @@ final class DeckRoom extends LinearLayout {
   String name=candidate;
   long total=0;StringBuilder lines=new StringBuilder();
   for(Map.Entry<String,Integer> item:code.counts.entrySet()){
-   String id=item.getKey();total+=item.getValue();JSONObject card=found.cards.get(id);
+   String id=item.getKey();total+=item.getValue();JSONObject card=localCards.get(id);
    lines.append("\n").append(item.getValue()).append(" × ").append(id).append("  ").append(card==null?"本机未收录":Library.display(card));
   }
-  int missing=code.counts.size()-found.cards.size();
+  int missing=code.counts.size()-localCards.size();
   new AlertDialog.Builder(a).setTitle("导入为「"+name+"」？")
    .setMessage(code.counts.size()+" 种 · "+total+" 张。仅新增，不替换原卡组。"+(missing>0?"\n"+missing+" 种未收录，保留卡号及数量。":"")+"\n"+lines)
    .setPositiveButton("确认导入",(d,i)->{
     try{
-     JSONObject added=book.append(name,code,found.sids,found.cards);
+     JSONObject added=book.append(name,code,resolved,localCards);
      display(added);a.say("已新增「"+name+"」");
     }catch(Exception ex){a.say("未能导入，请检查卡组数量");}
    }).setNegativeButton("取消",null).show();

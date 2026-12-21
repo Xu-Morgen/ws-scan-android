@@ -18,7 +18,7 @@ import org.json.*;
 final class OfflinePacks {
  private final MainActivity a;
  private final File root;
- private static final long MAX=6L*1024*1024*1024;
+ static final long MAX=6L*1024*1024*1024;
  OfflinePacks(MainActivity a){this.a=a;root=a.getFilesDir();}
  static JSONArray catalog(Context ctx)throws Exception{
   return Library.installedCatalog(ctx);
@@ -53,7 +53,7 @@ final class OfflinePacks {
   try{return new JSONObject(a.getSharedPreferences("index-meta",0).getString(name,"{}")).optString("code",name);}
   catch(JSONException invalid){return name;}
  }
- private void status(String message){
+ void status(String message){
   final String text=prefix+message;
   a.runOnUiThread(()->{if(a.isDestroyed())return;a.info(text);if(progress!=null)progress.setMessage(text);});
  }
@@ -65,13 +65,13 @@ final class OfflinePacks {
  private void end(){
   if(progress!=null){progress.dismiss();progress=null;}
  }
- private void checkStop()throws IOException{
+ void checkStop()throws IOException{
   if(pause||Thread.currentThread().isInterrupted())throw new InterruptedIOException("已暂停 · 重新检查可继续安装");
  }
  private void stopped(Exception error){
   if(a.isDestroyed())return;
   String text=prefix+Endpoint.message(error);
-  try{finish(text,changedIndex);}
+  try{finish(text,changedIndex,false);}
   catch(Exception reload){a.runOnUiThread(()->{end();a.fail(error);});}
  }
  void chooser(){
@@ -79,24 +79,43 @@ final class OfflinePacks {
   new ResourceCenter(a,this).home();
  }
  void external(Uri uri){
-  if(uri==null||a.busy||a.lib==null)return;begin();
+  if(uri==null){chooser();return;}
+  if(a.busy||a.lib==null){a.say("请等待当前任务完成后再选择文件");return;}
+  if(!"content".equals(uri.getScheme())){a.say("请从文件管理器选择本机 ZIP");return;}
+  begin();progress.setTitle("识别并导入资源");
   a.net.execute(()->{
    try(InputStream in=a.getContentResolver().openInputStream(uri)){
     if(in==null)throw new IOException("文件不可用");
-    String result=install(in,null);
+    String result=ResourceImport.install(a,in);
     finish(result,changedIndex);
    }catch(Exception e){stopped(e);}
   });
  }
  void check(int type,String repo){check(type,repo,null);}
+ void beginCheck(String message){
+  a.busy=true;prefix="";pause=false;a.info(message);
+  progress=new AlertDialog.Builder(a).setTitle("检查资源").setMessage(message).setCancelable(false)
+    .setNegativeButton("取消",null).show();
+  progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{pause=true;v.setEnabled(false);progress.setMessage("取消中…");});
+ }
+ boolean endCheck(){
+  if(a.isDestroyed()||a.isFinishing())return false;
+  end();a.busy=false;a.summary();return !pause;
+ }
+ void checkFailed(Exception e){
+  a.runOnUiThread(()->{if(endCheck())new AlertDialog.Builder(a).setTitle("无法获取安装包")
+   .setMessage(Endpoint.message(e)).setNegativeButton("关闭",null).setPositiveButton("返回资源",(q,w)->chooser()).show();});
+ }
  void check(int type,String repo,Set<String> selected){
-  if(a.api.offline||a.busy||repo.isEmpty()&&!a.online())return;
-  a.busy=true;a.info("正在核对本机分片与"+(repo.isEmpty()?"译卡簿":" GitHub ")+"目录…");
+  if(a.api.offline||a.busy||repo.isEmpty()&&ResourceCenter.endpoint(a).base.isEmpty())return;
+  beginCheck("正在核对本机资源与"+(repo.isEmpty()?"译卡簿":" GitHub ")+"目录…");
   a.net.execute(()->{try{
-   JSONObject manifest=new JSONObject(repo.isEmpty()?a.api.request("sync",false,false):new GitHubRelease(repo,a.api.seconds).manifest());
+   JSONObject manifest=new JSONObject(repo.isEmpty()?ResourceCenter.endpoint(a).request("sync",false,false):new GitHubRelease(repo,a.api.seconds).manifest());
+   checkStop();
    if(!repo.isEmpty()&&manifest.optInt("version")!=1)throw new IOException("GitHub 资源目录版本不兼容");
-   new ResourceCenter(a,this).catalog(manifest,type,selected);
-  }catch(Exception e){a.fail(e);}});
+   if(type>=InstallMenu.ALL)new InstallMenu(a,repo).read(manifest,type);
+   else new ResourceCenter(a,this).catalog(manifest,type,selected);
+  }catch(Exception e){checkFailed(e);}});
  }
  boolean same(JSONObject s,JSONObject p,int type)throws Exception{
   int sid=s.getInt("id");File f;
@@ -232,7 +251,7 @@ final class OfflinePacks {
    finish("已核对词典，更新 "+n+" 个系列",false);
  }
  void downloadAll(List<JSONObject> packs,String repo){
-  if(a.api.offline||a.busy||packs.isEmpty()||repo.isEmpty()&&!a.online())return;
+  if(a.api.offline||a.busy||packs.isEmpty()||repo.isEmpty()&&ResourceCenter.endpoint(a).base.isEmpty())return;
   begin();a.net.execute(()->{
    try{
     int done=0;
@@ -253,7 +272,9 @@ final class OfflinePacks {
    try{
     long length=pack.getLong("bytes");
     if(root.getUsableSpace()<2*length+32L*1024*1024)throw new IOException("空间不足，请预留资源包和解压空间");
-    c=github==null?a.api.connect(pack.getString("url")):github.asset(pack.getString("tag"),pack.getString("asset"),pack.getString("sha256"));
+    String path=pack.getString("url");
+    if(ResourceCenter.mirror(a)&&"effects".equals(pack.getString("kind")))path="packs/ws-effects-"+pack.getString("sha256")+".zip";
+    c=github==null?ResourceCenter.endpoint(a).connect(path):github.asset(pack.getString("tag"),pack.getString("asset"),pack.getString("sha256"));
     if(c.getResponseCode()!=200)throw new IOException("资源包 HTTP "+c.getResponseCode());
     temp=File.createTempFile("pack-",".zip",a.getCacheDir());long count=0;
     MessageDigest sha=MessageDigest.getInstance("SHA-256");
@@ -266,7 +287,11 @@ final class OfflinePacks {
      }
     }
     if(count!=length||!hex(sha.digest()).equalsIgnoreCase(pack.getString("sha256")))throw new IOException("资源包校验失败");
-    try(FileInputStream in=new FileInputStream(temp)){install(in,pack);}
+    checkStop();
+    try(FileInputStream in=new FileInputStream(temp)){
+     if("strategy".equals(pack.getString("kind")))OfflineAssistant.install(a,in);
+     else install(in,pack);
+    }
    }finally{if(c!=null)c.disconnect();if(temp!=null)temp.delete();}
  }
  private static String hex(byte[] raw){StringBuilder sb=new StringBuilder();for(byte b:raw)sb.append(Integer.toHexString(256+(b&255)).substring(1));return sb.toString();}
@@ -288,45 +313,60 @@ final class OfflinePacks {
   File parent=to.getParentFile();
   if(parent==null||(!parent.isDirectory()&&!parent.mkdirs())||!from.renameTo(to))throw new IOException("无法保存离线资源");
  }
- private String install(InputStream input,JSONObject pack)throws Exception{
+ String install(InputStream input,JSONObject pack)throws Exception{
+  return install(input,pack,null);
+ }
+ String install(InputStream input,JSONObject pack,ResourceImport.Kit kit)throws Exception{
   File stage=new File(root,"import-"+UUID.randomUUID());if(!stage.mkdir())throw new IOException("无法创建临时目录");
   File undo=new File(stage,"backup");List<String> changed=new ArrayList<>();Set<String> names=new HashSet<>();
-  int images=0,count=0,shards=0,text=0;long total=0;
+  int images=0,count=0,shards=0,text=0,effects=0;EffectPacks catalog=null;long total=0;
   boolean preserve=false;
   try{
    status("校验离线资源包…");
-   try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(input,65536))){
+   // A verified legacy kit shares one stage and rollback set; the effects ZIP is last.
+   for(int part=0;part<(kit==null?1:kit.resources());part++){
+   try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(kit==null?input:kit.open(part),65536))){
     byte[] buf=new byte[65536];ZipEntry entry;
     while((entry=zip.getNextEntry())!=null){
      checkStop();
      if(++count>110000)throw new IOException("资源包文件过多");
      String key=entry.getName();
-     if(entry.isDirectory()&&key.matches("(catalog|images|indexes)/")&&entry.getSize()==0)continue;
+     if(entry.isDirectory()&&key.matches("(catalog|images|indexes)/")&&entry.getSize()==0&&zip.read()==-1)continue;
      if(key.contains("..")||key.contains("\\")||key.startsWith("/"))throw new IOException("资源路径无效");
      if(key.equals("index.wsi")||key.equals("global.wsi"))key="indexes/global.wsi";
      if(key.matches("catalog/-?[0-9]{1,8}\\.json"))key="series-"+key.substring(8);
      boolean image=key.matches("images/"+Artwork.SAFE+"\\.webp"),index=key.matches("indexes/(-?[0-9]{1,8}|global)\\.wsi"),series=key.matches("series--?[0-9]{1,8}\\.json");
+     boolean effect=key.matches("effects/-?[1-9][0-9]{0,7}\\.json");
+     if(effect){
+      if(kit==null&&count!=effects+1)throw new IOException("效果 ZIP 不能混入其他资源");
+      if(catalog==null)catalog=new EffectPacks(a);
+     }else if(catalog!=null)throw new IOException("请单独导入效果包");
      boolean note=key.equals("manifest.json")||key.equals("README.txt")||key.equals("pack.json");
-     if(!image&&!index&&!series&&!key.equals("catalog.json")&&!key.equals("terms.json")&&!note)throw new IOException("资源包包含未知文件");
+     if(!effect&&!image&&!index&&!series&&!key.equals("catalog.json")&&!key.equals("terms.json")&&!note)throw new IOException("资源包包含未知文件");
      if(pack!=null&&!note){
       String kind=pack.getString("kind");int sid=pack.getInt("sid");
-      boolean ok="base".equals(kind)&&key.equals("series-"+sid+".json")||
+      boolean ok="effects".equals(kind)&&effect&&(sid==0||key.equals(EffectPacks.key(sid)))||
+       "base".equals(kind)&&key.equals("series-"+sid+".json")||
        "index".equals(kind)&&key.equals("indexes/"+sid+".wsi")||"images".equals(kind)&&image;
       if(!ok)throw new IOException("资源包内容和目录不一致");
      }
      if(!names.add(key))throw new IOException("重复的资源文件");
-     long limit=image?Artwork.LIMIT:index?1100000000L:series?32000000:4000000;
+     long limit=effect?2000000:image?Artwork.LIMIT:index?1100000000L:series?32000000:4000000;
      File file=new File(stage,key);file.getParentFile().mkdirs();
      try(OutputStream out=new BufferedOutputStream(new FileOutputStream(file))){
       long written=0;int n;
       while((n=zip.read(buf))!=-1){
+       checkStop();
        if((written+=n)>limit||(total+=n)>MAX)throw new IOException("解压数据过大");
        out.write(buf,0,n);
       }
       if(written==0&&!note)throw new IOException("空资源文件");
      }
      if(note)continue;
-     if(index){
+     if(effect){
+      int sid=Integer.parseInt(key.substring(8,key.length()-5));
+      catalog.check(sid,file);effects++;
+     }else if(index){
       try(GlobalIndex g=GlobalIndex.open(file)){
        g.verifyAll();
        if(pack!=null&&pack.has("refs")&&g.size()!=pack.getInt("refs"))throw new IOException("分片数量不符");
@@ -365,6 +405,13 @@ final class OfflinePacks {
      if(count%50==0)status("已核验 "+count+" 个资源文件");
     }
    }
+   }
+   if(input instanceof ResourceImport.Archive)((ResourceImport.Archive)input).finish(count);
+   String strategy=null;
+   if(kit!=null){
+    if(text!=1||shards!=1||effects!=1||count!=3)throw new IOException("RZ 离线套件数据不完整");
+    strategy=kit.stageAssistant(a,stage,changed);
+   }
    checkStop();
    if(pack!=null&&"images".equals(pack.getString("kind"))){
     if(images!=pack.getInt("images"))throw new IOException("卡图数量不符");
@@ -378,17 +425,24 @@ final class OfflinePacks {
     changed.add(key);
     checkStop();
    }
+   if(effects>0&&effects!=1&&effects!=catalog.entries.size())throw new IOException("全量效果包不完整，请重新下载");
+   if(pack!=null&&"effects".equals(pack.getString("kind"))&&(effects==0||effects!=(pack.getInt("sid")==0?catalog.entries.size():1)))
+    throw new IOException("效果包数量不符");
    if(changed.isEmpty())throw new IOException("没有可导入的数据");
    ArrayList<String> replaced=new ArrayList<>();
    try{
     for(String key:changed){
-     File to=new File(root,key);if(to.isFile())move(to,new File(undo,key));
+     File to=new File(root,key);
+     if(to.exists()&&!to.isFile())throw new IOException("无法保存离线资源，目标路径异常");
+     if(to.isFile())move(to,new File(undo,key));
      replaced.add(key);move(new File(stage,key),to);
     }
    }catch(IOException error){
     for(String key:replaced){
      File old=new File(undo,key),to=new File(root,key);
-     if(old.exists()){if(!old.renameTo(to))preserve=true;}else to.delete();
+     if(old.exists()){
+      if(!old.renameTo(to)&&!(to.isFile()&&to.delete()&&old.renameTo(to)))preserve=true;
+     }else if(to.isFile()&&!to.delete())preserve=true;
     }
     if(preserve)throw new IOException("安装失败，已保留还原资料");throw error;
    }
@@ -397,16 +451,24 @@ final class OfflinePacks {
    if(pack!=null&&pack.has("_indexMeta"))a.getSharedPreferences("index-meta",0).edit()
     .putString(pack.optString("sid"),pack.optString("_indexMeta")).apply();
    changedIndex|=shards>0;
+   if(kit!=null)return "已导入 RZ #72 卡文、识别特征、卡效果和 AI 策略 · "+strategy;
+   if(effects>0)return "已安装 "+effects+" 个系列效果包";
    return "已导入 "+text+" 个系列、"+shards+" 份索引、"+images+" 张卡图";
   }finally{if(!preserve)clean(stage);}
  }
- private void finish(String note,boolean hasNewIndex)throws Exception{
+ private void finish(String note,boolean hasNewIndex)throws Exception{finish(note,hasNewIndex,true);}
+ private void finish(String note,boolean hasNewIndex,boolean success)throws Exception{
   boolean use=hasNewIndex||a.global!=null;
   Library fresh=Library.load(a,a.lib.sid);
   JSONArray catalog=catalog(a);
   a.runOnUiThread(()->{
-   end();if(a.isDestroyed())return;a.catalog=catalog;a.busy=false;a.activate(fresh);a.say(note);
+   end();if(a.isDestroyed()||a.isFinishing())return;a.catalog=catalog;a.busy=false;a.activate(fresh);
    if(use)a.restoreScope();else a.start();
+   AlertDialog.Builder result=new AlertDialog.Builder(a).setTitle(success?"资源已安装":pause?"已暂停":"安装未完成")
+    .setMessage(note+(success||prefix.isEmpty()?"":"\n已完成的分片会保留，重新检查即可继续。"))
+    .setPositiveButton("完成",null).setNegativeButton("资源中心",(q,w)->chooser());
+   if(!success&&prefix.isEmpty()&&!pause)result.setNeutralButton("重新选择",(q,w)->ResourceCenter.pick(a,(AlertDialog)q));
+   result.show();
   });
  }
 }

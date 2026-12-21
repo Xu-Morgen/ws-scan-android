@@ -43,7 +43,12 @@ final class AppRelease {
   return parts[0];
  }
  static boolean newer(String remote,String local){
-  if(remote==null||local==null||!VERSION.matcher(remote).matches()||!VERSION.matcher(local).matches())return false;
+  if(remote==null||local==null||!VERSION.matcher(remote).matches())return false;
+  // Only a local beta may use a suffix. Remote releases must still be stable.
+  boolean beta=local.matches("[0-9.]+-beta[1-9][0-9]*");
+  if(beta)local=local.substring(0,local.indexOf('-'));
+  if(!VERSION.matcher(local).matches())return false;
+  if(beta&&remote.equals(local))return true;
   String[] r=remote.split("[.]"),l=local.split("[.]");
   for(int i=0;i<3;i++){
    int diff=Integer.parseInt(r[i])-Integer.parseInt(l[i]);

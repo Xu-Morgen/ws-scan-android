@@ -2,7 +2,9 @@
 .idea/
 **/build/
 **/build-*/
-**/assets/
+**/assets/*
+!app/src/main/assets/cpk-practice.json
+!app/src/main/assets/effects-v1.json
 local.properties
 *.iml
 *.keystore

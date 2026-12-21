@@ -3,12 +3,17 @@ plugins { id 'com.android.application' }
 android {
     namespace 'cn.m8.wsscan'
     compileSdk 35
+    buildFeatures { buildConfig true }
     defaultConfig {
+        // Only a local build may offer a private resource mirror, never contacted before opt-in.
+        def mirror = providers.gradleProperty('wsResourceMirror').getOrElse('')
+        if (!(mirror ==~ /[0-9.]{0,15}/)) throw new GradleException('Expected an IPv4 literal')
+        buildConfigField 'String', 'RESOURCE_MIRROR', '"' + mirror + '"'
         applicationId 'cn.m8.wsscan.community'
         minSdk 26
         targetSdk 35
-        versionCode 10
-        versionName '1.5.3'
+        versionCode 22
+        versionName '1.6.0-beta12'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

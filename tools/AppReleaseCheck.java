@@ -6,6 +6,8 @@ final class AppReleaseCheck {
   String tag="https://github.com/Xu-Morgen/ws-scan-android/releases/tag/v";
   check(AppRelease.newer("1.10.0","1.9.99")&&AppRelease.newer("2.0.0","1.99.99")&&AppRelease.newer("1.5.2","1.5.1"));
   check(!AppRelease.newer("1.5.1","1.5.1")&&!AppRelease.newer("1.8.12","1.9.0"));
+  check(AppRelease.newer("1.6.0","1.6.0-beta1")&&!AppRelease.newer("1.5.3","1.6.0-beta1"));
+  check(!AppRelease.newer("1.6.0-beta2","1.6.0-beta1"));
   check(AppRelease.parse(tag+"1.5.1").equals("1.5.1")&&AppRelease.page("1.5.1").equals(tag+"1.5.1"));
   for(String v:new String[]{"","1.2","1.2.03","1.2.3-rc1","1.2.3#x","1.2.3/a","1.2.3?q","1.2.3000000000"}){
    check(!AppRelease.newer(v,"0.0.1"));

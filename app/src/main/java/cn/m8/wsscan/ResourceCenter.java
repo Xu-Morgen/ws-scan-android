@@ -16,11 +16,35 @@ final class ResourceCenter {
  private static final String[] KINDS={"base","index","images"};
  private static final String[] TYPES={"基础卡文","识别特征","离线卡图"};
  ResourceCenter(MainActivity owner,OfflinePacks source){
-  a=owner;packs=source;repo=a.getPreferences(0).getString(GitHubRelease.PREF,GitHubRelease.DEFAULT_REPO);
+  a=owner;packs=source;repo=repo(a);
+ }
+ private static final String LAN="resources.privateMirror";
+ static boolean hasMirror(){return Endpoint.privateV4(BuildConfig.RESOURCE_MIRROR);}
+ static boolean mirror(MainActivity a){return hasMirror()&&a.getPreferences(0).getBoolean(LAN,false);}
+ static String repo(MainActivity a){
+  return mirror(a)?"":a.getPreferences(0).getString(GitHubRelease.PREF,GitHubRelease.DEFAULT_REPO);
+ }
+ static Endpoint endpoint(MainActivity a){
+  // The optional mirror is for data only. Never borrow a configured service's token or enable lookups.
+  return mirror(a)?new Endpoint(BuildConfig.RESOURCE_MIRROR,a.api.seconds,a.api.offline,false):a.api;
+ }
+ static String label(MainActivity a){
+  String r=repo(a);
+  return !r.isEmpty()?"GitHub · "+r:mirror(a)?"内网 · "+BuildConfig.RESOURCE_MIRROR:a.api.base.isEmpty()?"未设置下载来源":"译卡簿 · "+a.api.base;
+ }
+ static boolean publishedBattle(MainActivity a){
+  return !repo(a).isEmpty()||!endpoint(a).base.isEmpty();
+ }
+ static void useMirror(MainActivity a,AlertDialog parent,Runnable next){
+  new AlertDialog.Builder(a).setTitle("使用内网资源？")
+   .setMessage("仅在可信的家庭 Wi-Fi 下使用。资源将从 "+BuildConfig.RESOURCE_MIRROR+" 通过 HTTP 下载，包含测试版卡效果和蓝书策略。不会更改查卡服务或发送令牌。")
+   .setPositiveButton("使用内网",(d,w)->{
+    a.getPreferences(0).edit().putBoolean(LAN,true).apply();a.updates.settingsChanged();parent.dismiss();next.run();
+   }).setNegativeButton("取消",null).show();
  }
  private void source(AlertDialog home){
   LinearLayout box=panel();
-  EditText input=new EditText(a);input.setSingleLine(true);input.setHint("用户名/资源仓库名");input.setText(repo);
+  EditText input=new EditText(a);input.setSingleLine(true);input.setHint("用户名/资源仓库名");input.setText(repo.isEmpty()?a.getPreferences(0).getString(GitHubRelease.PREF,GitHubRelease.DEFAULT_REPO):repo);
   input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
   box.addView(input,-1,-2);
   box.addView(note("仅使用你信任的公开资源仓库。读取正式 Release 的 sync.json，按需下载 ZIP。不会向 GitHub 发送照片、卡组或译卡簿令牌。"));
@@ -33,7 +57,7 @@ final class ResourceCenter {
   });
  }
  private void setSource(AlertDialog dlg,String name){
-  a.getPreferences(0).edit().putString(GitHubRelease.PREF,name).apply();
+  a.getPreferences(0).edit().remove(LAN).putString(GitHubRelease.PREF,name).apply();
   a.updates.settingsChanged();dlg.dismiss();packs.chooser();
  }
  private LinearLayout panel(){
@@ -50,33 +74,60 @@ final class ResourceCenter {
   button.setPadding(a.dp(10),a.dp(7),a.dp(10),a.dp(7));
   return button;
  }
+ static void pick(MainActivity a,AlertDialog parent){
+  if(a.busy){a.say("请等当前任务完成");return;}
+  try{
+   a.importPack.launch(new String[]{"application/zip","application/x-zip-compressed","application/octet-stream"});
+   parent.dismiss();
+  }catch(Exception ex){a.say("无法打开系统文件选择器");}
+ }
+ void browse(AlertDialog dlg,int type){
+  if(a.busy){a.say("请等当前任务完成");return;}
+  if(a.api.offline){
+   new AlertDialog.Builder(a).setTitle("仅离线使用已开启").setMessage("联网下载请在连接设置中关闭「仅离线使用」，或直接导入本机 ZIP。")
+    .setPositiveButton("导入 ZIP",(d,w)->pick(a,dlg)).setNeutralButton("连接设置",(d,w)->{dlg.dismiss();ConnectionSheet.show(a);}).setNegativeButton("返回",null).show();return;
+  }
+  if(type==InstallMenu.BLUE&&!publishedBattle(a)){
+   if(hasMirror())useMirror(a,dlg,()->packs.check(type,""));
+   else a.say("请先设置 GitHub 资源仓库或导入策略 ZIP");
+   return;
+  }
+  if(repo.isEmpty()&&endpoint(a).base.isEmpty()){source(dlg);return;}
+  dlg.dismiss();packs.check(type,repo);
+ }
+ private void section(LinearLayout box,String title){
+  TextView h=a.txt(title,15,MainActivity.INK,true);h.setPadding(0,a.dp(13),0,a.dp(6));box.addView(h);
+ }
+ private void line(LinearLayout box,TextView v){
+  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=a.dp(5);box.addView(v,p);
+ }
  void home(){
-  AlertDialog dlg=new AlertDialog.Builder(a).setTitle("离线资源管理").setNegativeButton("关闭",null).create();
+  AlertDialog dlg=new AlertDialog.Builder(a).setTitle("资源中心").setNegativeButton("关闭",null).create();
   LinearLayout box=panel();
   ScrollView scroll=new ScrollView(a);scroll.addView(box);
   TextView local=note("正在统计本机已安装的资源…");box.addView(local);
-  box.addView(action("检查更新 · 应用与已装资源",()->{dlg.dismiss();a.updates.show();}),-1,-2);
-  boolean unset=repo.isEmpty()&&a.api.base.isEmpty();
-  box.addView(action(unset?"设置 GitHub 资源仓库":repo.isEmpty()?"当前：译卡簿 · 切换至 GitHub":"GitHub · "+repo+"  ›",()->source(dlg)),-1,-2);
-  if(!repo.isEmpty()){
-   String last=repo.equals(a.getPreferences(0).getString("coverage.repo",""))?a.getPreferences(0).getString("coverage.summary",""):"";
-   box.addView(note((last.isEmpty()?"选择下方资源包查看仓库覆盖。":"上次核对 · "+last+"\n")+"建议先装基础包。效果译文以卡片详情为准。"));
-  }
-  String[] tips={"卡号或卡文，内容以系列说明为准","预计算分片，装好即可离线扫描","按需安装，离线查看详情图"};
-  for(int i=0;i<KINDS.length;i++){
+  LinearLayout pair=a.row(false);box.addView(pair,-1,-2);
+  a.add(pair,a.btn("一键安装包",MainActivity.TEAL,MainActivity.WHITE,()->browse(dlg,InstallMenu.ALL)),1,0);
+  a.add(pair,a.btn("单系列安装包",MainActivity.TEAL,MainActivity.WHITE,()->browse(dlg,InstallMenu.SINGLE)),1,7);
+  line(box,action("自动识别导入 ZIP",()->pick(a,dlg)));
+  box.addView(note("单包、整库或 RE0 套件都不用解压。只选可信文件，同名资源可能被覆盖。"));
+  String[] labels={"基础卡文","识别特征","离线卡图","卡效果","AI 对战策略"};
+  String[] tips={"查卡与组卡","相机与相册扫描","离线看图","练习规则与覆盖","离线助手与预组"};
+  box.addView(note((a.api.offline?"仅离线使用 · ":"")+label(a)+(GitHubRelease.DEFAULT_REPO.equalsIgnoreCase(repo)?"\n支持五类资源 · AI 策略目前仅限 RE0 蓝书。":"")));
+  if(hasMirror()&&!mirror(a))line(box,action("切换到内网 · 五类资源",()->useMirror(a,dlg,packs::chooser)));
+  section(box,"按类别管理");
+  for(int i=0;i<labels.length;i++){
    final int which=i;
-   TextView card=action((i+1)+"   "+TYPES[i]+"包     ›",()->{
-    if(unset){source(dlg);return;}
-    if(a.api.offline){a.say("仅离线使用已开启，请在连接设置中关闭");return;}
-    dlg.dismiss();packs.check(which,repo);
+   TextView item=action((i+1)+"   "+labels[i]+"    ·    "+tips[i],()->{
+    if(which<3){browse(dlg,which);return;}
+    dlg.dismiss();if(which==3)EffectPacks.open(a);else AssistantCenter.resources(a);
    });
-   card.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);box.addView(card,-1,-2);box.addView(note(tips[i]));
+   item.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);line(box,item);
   }
-  box.addView(a.btn("导入离线资源 ZIP",MainActivity.TEAL,MainActivity.WHITE,()->{
-   dlg.dismiss();a.importPack.launch(new String[]{"application/zip","application/x-zip-compressed","application/octet-stream"});
-  }),-1,-2);
-  box.addView(note("支持单系列及全量包。仅导入可信的新版本；旧包可能覆盖较新的本机资料。"));
-  box.addView(action("我的卡册 · 收藏 / 组卡 / 导入导出",()->{dlg.dismiss();a.collection.show();}),-1,-2);
+  section(box,"来源与更新");
+  line(box,action("设置 GitHub / 译卡簿来源",()->source(dlg)));
+  line(box,action("检查更新 · 应用与已装资源",()->{dlg.dismiss();a.updates.show();}));
+  line(box,action("我的卡册 · 收藏 / 组卡 / 备份",()->{dlg.dismiss();a.collection.show();}));
   dlg.setView(scroll);dlg.show();
   a.net.execute(()->{
    try{
@@ -94,7 +145,10 @@ final class ResourceCenter {
     Set<String> names=new HashSet<>();
     if(asset!=null)for(String name:asset)if(name.endsWith(".webp"))names.add(name);
     if(installed!=null)Collections.addAll(names,installed);
-    String label="本机 · "+series+" 个系列 / "+rows+" 条记录\n"+indexes.size()+" 个分片 / "+refs+" 条特征 · "+names.size()+" 张离线图\n按系列计数，跨系列卡号可能重复。";
+    EffectPacks effects=new EffectPacks(a);int rules=0,ai=0;
+    for(int sid:effects.entries.keySet())if(effects.local(sid).isFile())try{effects.check(sid,effects.local(sid));rules++;}catch(IOException invalid){}
+    for(OfflineAssistant item:OfflineAssistant.list(a))if(item.policy!=null)ai++;
+    String label="卡文 "+series+" 系列 / "+rows+" 条 · 特征 "+refs+" 条\n卡图 "+names.size()+" 张 · 卡效果 "+rules+" 系列 · AI 策略 "+ai+" 套";
     a.runOnUiThread(()->{if(dlg.isShowing())local.setText(label);});
    }catch(Exception ex){a.runOnUiThread(()->{if(dlg.isShowing())local.setText("本机统计失败 · "+Endpoint.message(ex));});}
   });
@@ -110,7 +164,7 @@ final class ResourceCenter {
    sid=id;added=when;code=prefix;title=t;detail=d;search=q;pack=p;installed=ready;size=p==null?0:p.optLong("bytes");}
  }
  static String size(long n){
-  return n>=1000000?String.format(Locale.CHINA,"%.2f MB",n/1000000d):Math.max(1,(n+999)/1000)+" KB";
+  return n>=1000000000?String.format(Locale.CHINA,"%.2f GB",n/1000000000d):n>=1000000?String.format(Locale.CHINA,"%.2f MB",n/1000000d):Math.max(1,(n+999)/1000)+" KB";
  }
  static Map<String,JSONObject> validatedFiles(JSONObject manifest,String repo)throws Exception{
   JSONArray remote=manifest.getJSONArray("series"),packsMeta=manifest.getJSONArray("packs");
@@ -139,9 +193,9 @@ final class ResourceCenter {
   List<Item> rows=new ArrayList<>();List<JSONObject> delta=new ArrayList<>();long bytes=0;int same=0;
   int text=0,factsOnly=0,indexes=0,images=0;
   Set<Integer> seen=new HashSet<>();
-  SeriesPicker.Seen dates=new SeriesPicker.Seen(a,repo.isEmpty()?a.api.base:repo,KINDS[type]);
+  SeriesPicker.Seen dates=new SeriesPicker.Seen(a,repo.isEmpty()?endpoint(a).base:repo,KINDS[type]);
   for(int i=0;i<remote.length();i++){
-   JSONObject s=remote.getJSONObject(i);int sid=s.getInt("id"),total=s.optInt("count");
+   packs.checkStop();JSONObject s=remote.getJSONObject(i);int sid=s.getInt("id"),total=s.optInt("count");
    if(total<=0)continue;
    if(!seen.add(sid))throw new IOException("资源目录含重复系列");
    JSONObject base=files.get(sid+".zip"),index=files.get(sid+"-index.zip"),art=files.get(sid+"-images.zip");
@@ -154,7 +208,7 @@ final class ResourceCenter {
    if(selected!=null&&(p==null||!selected.contains(p.getString("name"))))continue;
    if(type==2&&i%5==0){
     String progress="正在核验本机卡图 · "+(i+1)+" / "+remote.length();
-    a.runOnUiThread(()->a.info(progress));
+    packs.status(progress);
    }
    String code=s.optString("code"),cn=sid==175&&code.equals("CPK")?"超辉夜姬":Library.text(s,"zh");
    long added=p==null?0:dates.get(sid,p.optLong("addedAt",s.optLong("addedAt")));
@@ -165,7 +219,7 @@ final class ResourceCenter {
     if(type==1)p.put("_indexMeta",new JSONObject(s,new String[]{"code","name","zh","tw"}));
     if(!repo.isEmpty()&&type==0){
      if(!s.optString("hash").matches("[0-9a-f]{64}")||total>12000)throw new IOException("卡文清单无效");
-     p.put("_series",new JSONObject(s,new String[]{"id","count","code","name","zh","tw","hash"}));
+     p.put("_series",new JSONObject(s,new String[]{"id","count","code","name","zh","tw","hash","factsOnly"}));
     }
    }
    boolean ready=p!=null&&packs.same(s,p,type);
@@ -198,17 +252,17 @@ final class ResourceCenter {
   final long amount=bytes;
   final int current=same;
   a.runOnUiThread(()->{
-   if(a.isDestroyed())return;a.busy=false;a.summary();
+   if(!packs.endCheck())return;
    list(manifest,type,rows,delta,amount,current,published,coverage,selected!=null);
   });
  }
  private void list(JSONObject manifest,int type,List<Item> all,List<JSONObject> delta,long amount,int current,int published,String coverage,boolean limited){
   LinearLayout box=a.row(true);
-  SeriesPicker picker=new SeriesPicker(a,TYPES[type]+"包",true,box,null,null);
+  SeriesPicker picker=new SeriesPicker(a,TYPES[type]+"包",true,box,packs::chooser,null);
   AlertDialog dlg=picker.dialog();
   if(limited)box.addView(note("仅显示本次提醒的已装分片。请核对来源，仓库版本可能早于本机资料。"));
   else box.addView(note((repo.isEmpty()?"译卡簿":"GitHub · "+repo)+" 已发布 "+published+" / "+all.size()+" 个系列 · 本机最新 "+current+"\n"+coverage+"\n点系列单独安装。更新全部不受筛选影响。\n无新增日期时按首次发现，同批按系列编号排。"));
-  boolean dynamic=!limited&&type==0&&repo.isEmpty();
+  boolean dynamic=!limited&&type==0&&repo.isEmpty()&&!mirror(a);
   String title=delta.isEmpty()?(dynamic?"核对卡文和术语":"暂无可更新的分片"):(limited?"更新已装 ":"更新全部 ")+delta.size()+" 份 · "+size(amount);
   TextView update=a.btn(title,MainActivity.TEAL,MainActivity.WHITE,()->{
    if(dynamic){dlg.dismiss();packs.syncText(manifest);}

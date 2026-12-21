@@ -35,7 +35,7 @@ final class UpdateCheck {
   banner.setVisibility(View.GONE);
   apk=new ApkUpdate(a,prefs,local,this::render);
  }
- private String repo(){return a.getPreferences(0).getString(GitHubRelease.PREF,GitHubRelease.DEFAULT_REPO);}
+ private String repo(){return ResourceCenter.repo(a);}
  private boolean auto(){return prefs.getBoolean("auto",true);}
  private String latest(){return prefs.getString("latest","");}
  private Set<String> changes(int type){return prefs.getStringSet("delta"+type,Collections.emptySet());}

@@ -132,7 +132,7 @@ public class MainActivity extends ComponentActivity {
   results.removeAllViews();candidatesShown=null;missed=0;
   if(lib!=null&&!scanReady()){
    results.addView(txt(lib.cards.isEmpty()?"先安装基础卡文包":"已可查卡 · 扫描还需识别特征",17,INK,true));
-   TextView guide=txt("在「资源」中下载或导入 ZIP。卡文和识别特征请选择同一系列；卡图包可选。",14,GRAY,false);
+   TextView guide=txt("在「资源 → 单系列安装包」选择识别包，或直接导入 ZIP。离线卡图可选。",14,GRAY,false);
    guide.setPadding(0,dp(5),0,dp(4));results.addView(guide);return;
   }
   TextView hint=txt("对准卡面，或从相册选图",18,INK,true);
@@ -168,7 +168,11 @@ public class MainActivity extends ComponentActivity {
   super.onCreate(b);api=ConnectionSheet.restore(getPreferences(0));
   permission=registerForActivityResult(new ActivityResultContracts.RequestPermission(),ok->{if(ok)start();else{status.setText("未授予相机权限，仍可用相册和查卡");hold.setText("启用相机");}});
   photos=registerForActivityResult(new ActivityResultContracts.GetContent(),uri->{if(uri!=null)photo(uri);});
-  importPack=registerForActivityResult(new ActivityResultContracts.OpenDocument(),uri->packs.external(uri));
+  importPack=registerForActivityResult(new ActivityResultContracts.OpenDocument(){
+   @Override public Intent createIntent(Context context,String[] types){
+    return super.createIntent(context,types).putExtra(Intent.EXTRA_LOCAL_ONLY,true);
+   }
+  },uri->packs.external(uri));
   importBook=registerForActivityResult(new ActivityResultContracts.OpenDocument(),uri->collection.transfer(uri,false));
   exportBook=registerForActivityResult(new ActivityResultContracts.CreateDocument("application/json"),uri->collection.transfer(uri,true));
   packs=new OfflinePacks(this);collection=new CollectionBook(this);
@@ -300,7 +304,7 @@ public class MainActivity extends ComponentActivity {
   long startMs=SystemClock.elapsedRealtime();List<Vision.Hit> hits;
   Map<String,Library> sources=new HashMap<>();
   try{
-   GlobalIndex g=global;if(g==null&&l.engine==null)return;hits=g==null?l.engine.scan(img):g.scan(img);
+   GlobalIndex g=global;if(g==null&&l.engine==null)return;hits=g==null?(single?l.engine.scanAlbum(img):l.engine.scan(img)):(single?g.scanAlbum(img):g.scan(img));
    if(!hits.isEmpty()&&hits.get(0).score>=7&&hits.get(0).votes>=4){
     List<String> ids=new ArrayList<>();ids.add(hits.get(0).id);
     if(hits.get(0).readId!=null)ids.add(hits.get(0).readId);
@@ -318,7 +322,7 @@ public class MainActivity extends ComponentActivity {
   long elapsed=SystemClock.elapsedRealtime()-startMs;
   runOnUiThread(()->{
    if(epoch!=token||isDestroyed()||(!single&&(!onScreen||locked)))return;
-   if(hits.isEmpty()||hits.get(0).score<7||hits.get(0).votes<4){
+   if(Vision.missed(hits)){
     last="";repeat=0;if(candidatesShown!=null&&++missed>=2)welcome();overlay.clear();status.setText("未识别 · 请靠近、避开反光或切换系列");return;
    }
    Vision.Hit h=hits.get(0);if(!sources.containsKey(h.id)){status.setText("识别到 "+h.id+" · 请同步该系列卡文");return;}

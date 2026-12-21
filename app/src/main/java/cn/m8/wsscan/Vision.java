@@ -319,6 +319,36 @@ public final class Vision {
   }
   hits.sort((x,y)->Double.compare(y.score,x.score));return hits;
  }
+ // Album-only retry for border-to-border card scans. Match the reference
+ // scale before shortlist selection, without changing camera work or thresholds.
+ static boolean cardCrop(Img img){
+  return img.w>=184 && img.h>=img.w*1.33 && img.h<=img.w*1.47;
+ }
+ static ArrayList<Pt> cropQuery(Img img){
+  return new ArrayList<>(points(img,W,190,false));
+ }
+ static boolean missed(List<Hit> hits){
+  return hits.isEmpty()||hits.get(0).score<7||hits.get(0).votes<4;
+ }
+ static boolean retryCrop(Img img,List<Hit> original){
+  if(!cardCrop(img))return false;
+  if(missed(original))return true;
+  Hit top=original.get(0);
+  return !top.id.equals(top.readId)||top.ocr<=.53||top.margin<=.008;
+ }
+ static List<Hit> chooseCrop(List<Hit> original,List<Hit> crop){
+  if(missed(crop))return original;
+  Hit h=crop.get(0);
+  // A second scale may overturn an existing candidate only with stronger
+  // geometry and independent agreement from the printed identifier.
+  if(missed(original)||h.id.equals(h.readId)&&h.ocr>.53&&h.margin>.008
+     &&h.votes>=original.get(0).votes&&h.score>original.get(0).score)return crop;
+  return original;
+ }
+ synchronized List<Hit> scanAlbum(Img img){
+  List<Hit> hits=scan(img);
+  return retryCrop(img,hits)?chooseCrop(hits,scan(img,cropQuery(img))):hits;
+ }
  static ArrayList<Pt> query(Img src){
   ArrayList<Pt> qs=new ArrayList<>();
   int shortEdge=Math.min(src.w,src.h);

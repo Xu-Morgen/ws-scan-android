@@ -263,9 +263,17 @@ public final class GlobalIndex implements Closeable {
   for(int i=0;i<n;i++)refs[i]=load(winners[i]);
   return new Vision(refs);
  }
+ synchronized List<Vision.Hit> scanAlbum(Vision.Img img)throws IOException{
+  ensureOpen();if(direct!=null)return direct.scanAlbum(img);
+  List<Vision.Hit> hits=scan(img);
+  if(!Vision.retryCrop(img,hits))return hits;
+  return Vision.chooseCrop(hits,ranked(img,Vision.cropQuery(img)));
+ }
  public synchronized List<Vision.Hit> scan(Vision.Img img)throws IOException{
   ensureOpen();if(direct!=null)return direct.scan(img);
-  ArrayList<Vision.Pt> qs=Vision.query(img);
+  return ranked(img,Vision.query(img));
+ }
+ private List<Vision.Hit> ranked(Vision.Img img,ArrayList<Vision.Pt> qs)throws IOException{
   if(qs.size()<10)return Collections.emptyList();
   Vision engine=shortlist(qs);
   if(engine==null)return Collections.emptyList();
